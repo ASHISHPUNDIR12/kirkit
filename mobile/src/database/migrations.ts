@@ -69,6 +69,93 @@ export const migrations = [
       CREATE TABLE imports (sourceId TEXT PRIMARY KEY NOT NULL, importedAt TEXT NOT NULL);
     `,
   },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE matches ADD COLUMN pendingPenaltyRuns INTEGER;
+      ALTER TABLE matches ADD COLUMN playersPerSide INTEGER;
+      ALTER TABLE matches ADD COLUMN bowlerOversLimit INTEGER;
+      ALTER TABLE matches ADD COLUMN freeHitEnabled INTEGER;
+      ALTER TABLE matches ADD COLUMN team1Squad TEXT;
+      ALTER TABLE matches ADD COLUMN team2Squad TEXT;
+      ALTER TABLE innings ADD COLUMN awardedPenaltyRuns INTEGER;
+      ALTER TABLE innings ADD COLUMN freeHit INTEGER;
+      ALTER TABLE innings ADD COLUMN effectiveOvers INTEGER;
+      ALTER TABLE innings ADD COLUMN endReason TEXT;
+      ALTER TABLE player_innings ADD COLUMN dismissal TEXT;
+      ALTER TABLE player_innings ADD COLUMN retired INTEGER;
+      ALTER TABLE ball_events ADD COLUMN delivery TEXT;
+    `,
+  },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE players ADD COLUMN phone TEXT;
+      CREATE TABLE match_player_links (
+        matchId TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        side INTEGER NOT NULL CHECK(side IN (1,2)),
+        nameKey TEXT NOT NULL,
+        name TEXT NOT NULL,
+        phone TEXT,
+        PRIMARY KEY (matchId,side,nameKey)
+      );
+      CREATE UNIQUE INDEX match_player_phone_unique ON match_player_links(matchId,phone) WHERE phone IS NOT NULL;
+      CREATE TABLE match_publications (
+        matchId TEXT PRIMARY KEY NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        isPublic INTEGER NOT NULL CHECK(isPublic IN (0,1)),
+        shareCode TEXT,
+        lastSyncedRevision INTEGER,
+        lastSyncedAt TEXT,
+        lastSyncedPublic INTEGER,
+        lastError TEXT
+      );
+    `,
+  },
+  {
+    version: 4,
+    sql: `
+      ALTER TABLE match_player_links ADD COLUMN participantId TEXT;
+      ALTER TABLE player_innings ADD COLUMN participantId TEXT;
+      ALTER TABLE ball_events ADD COLUMN bowlerId TEXT;
+      ALTER TABLE ball_events ADD COLUMN nonStrikerId TEXT;
+      UPDATE match_player_links SET participantId=lower(hex(randomblob(16))) WHERE participantId IS NULL;
+      CREATE UNIQUE INDEX match_participant_identity ON match_player_links(participantId);
+      CREATE TABLE innings_openers (
+        inningsId TEXT PRIMARY KEY NOT NULL REFERENCES innings(id) ON DELETE CASCADE,
+        setup TEXT NOT NULL
+      );
+      CREATE INDEX matches_team1 ON matches(team1Id);
+      CREATE INDEX matches_team2 ON matches(team2Id);
+      CREATE INDEX publications_revision ON match_publications(lastSyncedRevision);
+      CREATE TABLE backup_sync (
+        matchId TEXT PRIMARY KEY NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        revision INTEGER,
+        baseline TEXT,
+        pending TEXT,
+        lastError TEXT
+      );
+    `,
+  },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE matches ADD COLUMN ground TEXT;
+      ALTER TABLE matches ADD COLUMN ballType TEXT;
+      ALTER TABLE matches ADD COLUMN pitchType TEXT;
+      ALTER TABLE matches ADD COLUMN matchFormat TEXT;
+      ALTER TABLE matches ADD COLUMN scheduledAt TEXT;
+      ALTER TABLE matches ADD COLUMN wagonWheelEnabled INTEGER;
+    `,
+  },
+  {
+    version: 6,
+    sql: `
+      ALTER TABLE players ADD COLUMN email TEXT;
+      ALTER TABLE match_player_links ADD COLUMN email TEXT;
+      CREATE UNIQUE INDEX match_player_email_unique ON match_player_links(matchId,email) WHERE email IS NOT NULL;
+      CREATE INDEX players_email ON players(email);
+    `,
+  },
 ] as const;
 
 /** Must run inside a transaction, before the database is exposed to any screen. */

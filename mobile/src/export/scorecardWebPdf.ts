@@ -1,4 +1,5 @@
 import type { MatchDetails } from '../types/api';
+import { deliveryLabel, eventOutcome } from '../cricket/scorecard.ts';
 import { scorecardPdfStats } from './scorecardStats.ts';
 
 const PAGE_W = 595;
@@ -80,7 +81,7 @@ export function createScorecardPdfBytes(match: MatchDetails): Uint8Array {
   const result = match.result ?? (match.winner ? `${match.winner} won` : match.status === 'COMPLETED' ? 'Match completed' : 'Match in progress');
   text(result, MARGIN, y + 10, 10, true);
   y += 18;
-  const dateValue = new Date(match.createdAt);
+  const dateValue = new Date(match.scheduledAt ?? match.createdAt);
   const date = Number.isNaN(dateValue.valueOf()) ? 'Date unavailable' : dateValue.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   const toss = match.tossWinner && match.tossDecision ? `${match.tossWinner} won toss, chose to ${match.tossDecision === 'BAT' ? 'bat' : 'bowl'}` : 'Toss not recorded';
   text(`${date} | ${match.oversLimit} overs | ${toss}`, MARGIN, y + 8, 7);
@@ -100,7 +101,7 @@ export function createScorecardPdfBytes(match: MatchDetails): Uint8Array {
     const stats = scorecardPdfStats(inning);
     section('Batting');
     const batting = stats.batting.length
-      ? stats.batting.map(player => [`${player.name} - ${player.isOut ? 'Out (dismissal detail not recorded)' : 'not out'}`, String(player.runs), String(player.balls), String(player.fours), String(player.sixes), String(player.strikeRate ?? '-')])
+      ? stats.batting.map(player => [`${player.name} - ${player.dismissal ?? (player.isOut ? 'Out (dismissal detail not recorded)' : 'not out')}`, String(player.runs), String(player.balls), String(player.fours), String(player.sixes), String(player.strikeRate ?? '-')])
       : [['No batting entries recorded.', '', '', '', '', '']];
     table(['Batsman', 'R', 'B', '4s', '6s', 'SR'], batting, { firstWidth: 254 });
     ensure(26);
@@ -110,18 +111,24 @@ export function createScorecardPdfBytes(match: MatchDetails): Uint8Array {
 
     section('Bowling');
     const bowling = stats.bowling.length
-      ? stats.bowling.map(player => [player.name, player.overs, String(player.maidens ?? '-'), String(player.runs), String(player.wickets), String(player.economy ?? '-')])
-      : [['No bowling entries recorded.', '', '', '', '', '']];
-    table(['Bowler', 'O', 'M', 'R', 'W', 'ER'], bowling, { firstWidth: 254 });
+      ? stats.bowling.map(player => [player.name, player.overs, String(player.maidens ?? '-'), String(player.runs), String(player.wickets), String(player.economy ?? '-'), String(player.average ?? '-'), String(player.strikeRate ?? '-')])
+      : [['No bowling entries recorded.', '', '', '', '', '', '', '']];
+    table(['Bowler', 'O', 'M', 'R', 'W', 'ER', 'AVG', 'SR'], bowling, { firstWidth: 190 });
 
+    if (inning.scorecard.extras.byes || inning.scorecard.extras.legByes || inning.scorecard.extras.penalties) {
+      ensure(18); text(`Byes ${inning.scorecard.extras.byes ?? 0} | Leg-byes ${inning.scorecard.extras.legByes ?? 0} | Penalty ${inning.scorecard.extras.penalties ?? 0}`, MARGIN, y + 8, 8); y += 12;
+    }
+    if (inning.scorecard.fielding?.length) {
+      section('Fielding');
+      table(['Fielder', 'Catches', 'Stumpings', 'Run-outs'], inning.scorecard.fielding.map(p => [p.name, String(p.catches), String(p.stumpings), String(p.runOuts)]));
+    }
     const events = [...inning.ballEvents].sort((a, b) => a.sequence - b.sequence);
-    const wicketEvents = events.filter(event => event.eventType === 'WICKET');
+    const wicketEvents = events.filter(event => eventOutcome(event).wicket);
     const fowIsReliable = wicketEvents.length === inning.wickets && inning.scorecard.fallOfWickets.length === inning.wickets;
     if (fowIsReliable) {
       section('Fall of wickets');
-      const fallRows = inning.scorecard.fallOfWickets.map((wicket, wicketIndex) => {
-        const event = wicketEvents[wicketIndex];
-        const over = event.ballNumber === 6 ? `${event.overNumber}.0` : `${event.overNumber}.${event.ballNumber}`;
+      const fallRows = inning.scorecard.fallOfWickets.map(wicket => {
+        const over = wicket.overs;
         return [wicket.playerName, `${wicket.runs}/${wicket.wicket}`, over];
       });
       table(['Batsman', 'Score', 'Over'], fallRows.length ? fallRows : [['No wickets recorded.', '', '']], { firstWidth: 254 });
@@ -133,8 +140,7 @@ export function createScorecardPdfBytes(match: MatchDetails): Uint8Array {
 
     if (events.length) {
       section('Ball-by-ball details');
-      const labels: Record<string, string> = { DOT: 'Dot', ONE: '1 run', TWO: '2 runs', THREE: '3 runs', FOUR: 'Four', SIX: 'Six', WICKET: 'Wicket', WIDE: 'Wide', NO_BALL: 'No-ball', BYE: 'Bye', LEG_BYE: 'Leg-bye' };
-      const deliveryRows = events.map(event => [`${event.overNumber}.${event.ballNumber}`, event.bowlerName, event.batsmanName, labels[event.eventType] ?? event.eventType, String(event.runs)]);
+      const deliveryRows = events.map(event => [`${event.overNumber}.${event.ballNumber}`, event.bowlerName, event.batsmanName, deliveryLabel(event), String(event.runs)]);
       table(['Over', 'Bowler', 'Batsman', 'Event', 'Runs'], deliveryRows, { firstWidth: 70 });
     }
   });

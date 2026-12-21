@@ -46,6 +46,7 @@ export function parseEnv(source: NodeJS.ProcessEnv) {
     production: nodeEnv === "production",
     legacyExportEnabled: source.ENABLE_LEGACY_EXPORT === "true",
     legacyScoringEnabled: source.LEGACY_SCORING_ENABLED === "true" || nodeEnv === "test",
+    disableAutoSelectFamily: source.DISABLE_AUTO_SELECT_FAMILY === "true",
     corsOrigins,
     trustProxy: source.TRUST_PROXY
       ? source.TRUST_PROXY.split(",").map((value) => value.trim())

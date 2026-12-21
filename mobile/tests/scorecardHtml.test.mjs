@@ -131,7 +131,7 @@ test('scorecard lays out both innings with saved wickets, wides and multiple bow
     target: 16, winner: 'Tigers', innings: [first, second],
   });
   assert.match(html, /<span>Tigers<\/span><strong>15-1 <small>\(1\.1\)<\/small>/);
-  assert.match(html, /A Batter<\/td><td>6\/1<\/td><td>1\.3<\/td>/);
+  assert.match(html, /A Batter<\/td><td>6\/1<\/td><td>0\.3<\/td>/);
   assert.match(html, /Wides 1 · No-balls 0/);
   assert.match(html, /Alpha/);
   assert.match(html, /Beta/);
@@ -139,7 +139,7 @@ test('scorecard lays out both innings with saved wickets, wides and multiple bow
   assert.match(html, /C Batter/);
 });
 
-test('PDF-specific figures count a no-ball as faced and derive maiden overs from six legal balls', () => {
+test('Legacy scorecard export counts a no-ball as faced and derives maiden overs from six legal balls', () => {
   const sample = innings(1, 'Tigers', 'Rangers', 'Tiger Batter', 'Ranger Bowler');
   sample.ballEvents = Array.from({ length: 6 }, (_, n) => ({
     id: `dot-${n}`, sequence: n + 1, overNumber: 1, ballNumber: n + 1,

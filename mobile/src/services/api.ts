@@ -1,4 +1,6 @@
 // Compatibility facade: screens keep their current imports during the migration.
-// Every cricket function below uses SQLite; only authentication uses HTTP.
+// Scoring uses SQLite. Authentication and optional scorebook publishing use HTTP.
 export * from './localCricket';
-export { API_URL, authenticate, logout, getHealth } from './authApi';
+export { API_URL, startGoogle, finishGoogle, logout, getHealth } from './authApi';
+
+export * from './cloudCricket';

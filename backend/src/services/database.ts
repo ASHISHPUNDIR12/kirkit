@@ -3,9 +3,11 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client.js";
 import { env } from "../utils/env.js";
 
-// Preserve the connection workaround needed by this project on its WSL network.
-// IPv4/IPv6 connection racing previously caused PostgreSQL connection timeouts.
-setDefaultAutoSelectFamily(false);
+// Only disable Node's IPv4/IPv6 auto-select racing when explicitly requested
+// (e.g. local WSL networks that time out connecting to PostgreSQL).
+if (env.disableAutoSelectFamily) {
+  setDefaultAutoSelectFamily(false);
+}
 
 const adapter = new PrismaPg({
   connectionString: env.databaseUrl,

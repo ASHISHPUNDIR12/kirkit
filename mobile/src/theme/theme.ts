@@ -1,22 +1,26 @@
 import { StyleSheet } from 'react-native';
 
 export const colors = {
-  paper: '#F7F5EF', white: '#FFFFFF', ink: '#1B1D19', muted: '#62655D',
-  line: '#DADDD2', lime: '#D5F45B', lavender: '#E4DEFA', coral: '#FFD7C8',
-  error: '#A42B25', subtle: '#EDEEE7', green: '#30632E',
+  paper: '#F3F6F4', white: '#FFFFFF', ink: '#12261F', muted: '#4C6057',
+  line: '#D4E0D9', lime: '#C8F35D', limeBorder: '#9FCC2A', lavender: '#E5EAFB', coral: '#FDE5E1',
+  error: '#992622', subtle: '#E9EFEB', green: '#1D5C42', forest: '#102E26',
+  moss: '#1C4939', onForest: '#FFFFFF', forestMuted: '#CBE2D3', field: '#DCF0E2',
+  liveBg: '#D1F2DE', liveBorder: '#8FD4AC', liveText: '#0E5233', liveDot: '#157A4E',
+  warnBg: '#FFF3CC', warnBorder: '#E6C25A', warnText: '#6E4500',
 };
-export const hardShadow = { boxShadow: '3px 3px 0px #1B1D19' };
+
+export const hardShadow = { boxShadow: '0px 5px 16px rgba(18,38,31,0.08)' };
 export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
-  content: { padding: 20, paddingBottom: 40, width: '100%', maxWidth: 560, alignSelf: 'center' },
-  card: { backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 6, padding: 18, marginBottom: 18 },
-  title: { color: colors.ink, fontSize: 36, lineHeight: 40, letterSpacing: -1.4, fontWeight: '900' },
-  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 23, marginTop: 10, marginBottom: 24 },
-  eyebrow: { color: colors.muted, fontSize: 11, fontWeight: '800', letterSpacing: 2, marginBottom: 12 },
+  content: { padding: 18, paddingBottom: 40, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  card: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, borderRadius: 20, padding: 16, marginBottom: 14 },
+  title: { color: colors.ink, fontSize: 32, lineHeight: 37, letterSpacing: -1.2, fontWeight: '800' },
+  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 23, marginTop: 8, marginBottom: 20 },
+  eyebrow: { color: colors.green, fontSize: 11, fontWeight: '800', letterSpacing: 1.35, marginBottom: 9 },
   fieldLabel: { color: colors.ink, fontWeight: '700', fontSize: 14, marginBottom: 8 },
-  input: { color: colors.ink, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 4, minHeight: 54, paddingHorizontal: 14, paddingVertical: 13, fontSize: 16, marginBottom: 18 },
+  input: { color: colors.ink, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, borderRadius: 12, minHeight: 54, paddingHorizontal: 14, paddingVertical: 13, fontSize: 16, marginBottom: 18 },
   error: { color: colors.error, fontSize: 14, lineHeight: 21, marginBottom: 14 },
-  back: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 16 },
-  backText: { color: colors.ink, fontWeight: '700', fontSize: 14 },
+  back: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 10 },
+  backText: { color: colors.green, fontWeight: '700', fontSize: 14 },
   divider: { height: 1, backgroundColor: colors.line, marginVertical: 16 },
 });

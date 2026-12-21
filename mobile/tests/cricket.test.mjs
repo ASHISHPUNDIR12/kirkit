@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openTestDatabase } from './helpers/sqlite.mjs';
 import { createCricketRepository } from '../src/cricket/repository.ts';
-import { calculateScorecard as serverScorecard } from '../../backend/src/utils/scorecard.ts';
+import { analyzeInnings } from '../src/cricket/matchAnalysis.ts';
 const command = revision => ({ requestId: randomUUID(), revision });
 const setup = { strikerName: 'A', nonStrikerName: 'B', bowlerName: 'C' };
 
@@ -53,8 +53,8 @@ test('local scoring preserves duplicate protection, undo, strike, career stats a
     await repo.perform(id, { kind: 'NO_BALL' }, command());
     await repo.perform(id, { kind: 'UNDO' }, command());
     const details = await repo.getMatch(matchId);
-    assert.deepEqual(details.innings[0].scorecard, serverScorecard(details.innings[0]));
-    assert.deepEqual(details.innings[0].scorecard.extras, { wides: 1, noBalls: 0, total: 1 });
+    assert.equal(details.innings[0].scorecard.runRate, 1.2);
+    assert.deepEqual(details.innings[0].scorecard.extras, { wides: 1, noBalls: 0, byes: 0, legByes: 0, penalties: 0, total: 1 });
     await repo.perform(id, { kind: 'END_INNINGS' }, command());
     assert.equal((await repo.perform(id, { kind: 'UNDO' }, command())).match.target, null);
     await repo.perform(id, { kind: 'END_INNINGS' }, command());
@@ -120,7 +120,7 @@ test('legacy cloud export imports completely in one transaction without replacin
     const imported = await repo.getMatch('old-match');
     assert.equal(imported.innings[0].runs, 4);
     assert.equal(imported.innings[0].ballEvents[0].eventType, 'FOUR');
-    assert.deepEqual(imported.innings[0].scorecard.extras, { wides: 0, noBalls: 0, total: 0 });
+    assert.deepEqual(imported.innings[0].scorecard.extras, { wides: 0, noBalls: 0, byes: 0, legByes: 0, penalties: 0, total: 0 });
     assert.equal((await repo.getTeams())[0].players[0].name, 'A');
     assert.deepEqual(await repo.importLegacy(payload), { teams: 1, matches: 1, alreadyImported: true });
     assert.equal((await repo.createTeam('Local')).name, 'Local');
@@ -166,5 +166,217 @@ test('a failed save commits neither a delivery nor its snapshot', async () => {
     await assert.rejects(repo.perform(inningsId, { kind: 'SCORE', runs: 4 }, command()));
     const innings = await repo.getInnings(inningsId);
     assert.equal(innings.runs, 0); assert.equal(innings.ballEvents.length, 0); assert.equal(innings.canUndo, false);
+  } finally { db.close(); }
+});
+
+
+const delivery = overrides => ({
+  kind: 'DELIVERY', delivery: { batRuns: 0, wides: 0, noBalls: 0, byes: 0, legByes: 0, penalties: 0,
+    completedRuns: 0, boundary: 0, legal: true, faced: true, ...overrides },
+});
+
+test('composite deliveries, free hit, run-out and fielding reconcile across scorecards', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { matchId, inningsId: id } = await start(repo, 3, { playersPerSide: 3, freeHitEnabled: true, team1Squad: ['A', 'B', 'E'], team2Squad: ['C', 'D', 'F'], bowlerOversLimit: 1 });
+    let value = await repo.perform(id, delivery({ noBalls: 1, batRuns: 6, boundary: 6 }), command());
+    assert.equal(value.runs, 7); assert.equal(value.ballsInCurrentOver, 0); assert.equal(value.freeHit, true);
+    assert.equal(value.players.find(p => p.playerName === 'A').ballsFaced, 1);
+    await assert.rejects(repo.perform(id, { kind: 'WICKET' }, command()), /free hit/);
+    value = await repo.perform(id, delivery({ wides: 2, completedRuns: 1 }), command());
+    assert.equal(value.freeHit, true); assert.equal(value.players.find(p => p.activeRole === 'STRIKER').playerName, 'B');
+    value = await repo.perform(id, delivery({ byes: 2, completedRuns: 2 }), command());
+    assert.equal(value.freeHit, false); assert.equal(value.ballsInCurrentOver, 1);
+    value = await repo.perform(id, delivery({ legByes: 1, completedRuns: 1, dismissal: { type: 'RUN_OUT', batter: 'NON_STRIKER', fielders: ['D', 'F'] } }), command());
+    assert.equal(value.wickets, 1); assert.equal(value.players.find(p => p.playerName === 'A').isOut, true);
+    assert.equal(value.players.find(p => p.playerName === 'C').wicketsTaken, 0);
+    await repo.perform(id, { kind: 'NEW_BATSMAN', playerName: 'E' }, command());
+    const card = (await repo.getMatch(matchId)).innings[0].scorecard;
+    assert.deepEqual(card.extras, { wides: 2, noBalls: 1, byes: 2, legByes: 1, penalties: 0, total: 6 });
+    assert.equal(card.bowling[0].runs, 9);
+    assert.equal(card.batting.find(p => p.name === 'A').sixes, 1);
+    assert.equal(card.fallOfWickets[0].playerName, 'A');
+    assert.equal(card.fielding.length, 2);
+    assert.equal(card.fielding[0].runOuts, 1);
+    value = await repo.perform(id, delivery({ dismissal: { type: 'CAUGHT', batter: 'STRIKER', fielders: ['D'] } }), command());
+    assert.equal(value.status, 'COMPLETED'); assert.equal(value.wickets, 2);
+    assert.equal(value.players.find(p => p.playerName === 'C').wicketsTaken, 1);
+    const second = await repo.startSecondInnings(matchId, { strikerName: 'C', nonStrikerName: 'D', bowlerName: 'A' });
+    value = await repo.perform(second.id, { kind: 'REVISE_TARGET', overs: 2, target: 1 }, command());
+    assert.equal(value.match.target, 1); assert.equal(value.effectiveOvers, 2);
+    value = await repo.perform(second.id, { kind: 'SCORE', runs: 1 }, command());
+    assert.equal(value.match.result, 'Rangers won by 2 wickets');
+  } finally { db.close(); }
+});
+
+test('retirement, manual strike, replacement bowler, correction and abandonment persist transactionally', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { matchId, inningsId: id } = await start(repo, 2, { playersPerSide: 3, bowlerOversLimit: 1 });
+    await repo.perform(id, delivery({ dismissal: { type: 'RETIRED_HURT', batter: 'STRIKER' } }), command());
+    await repo.perform(id, { kind: 'NEW_BATSMAN', playerName: 'E' }, command());
+    let value = await repo.perform(id, { kind: 'SCORE', runs: 1 }, command());
+    assert.equal(value.ballsInCurrentOver, 1); assert.equal(value.wickets, 0);
+    await repo.perform(id, { kind: 'SWAP_STRIKE' }, command());
+    await repo.perform(id, { kind: 'CHANGE_BOWLER', playerName: 'D', replacement: true }, command());
+    await repo.perform(id, delivery({ dead: true, legal: false }), command());
+    await repo.perform(id, delivery({ penalties: 5, legal: false }), command());
+    value = await repo.perform(id, { kind: 'REWIND', sequence: 2 }, command());
+    assert.equal(value.runs, 0); assert.equal(value.ballEvents.length, 1);
+    assert.equal(value.players.find(p => p.activeRole === 'STRIKER').playerName, 'E');
+    await repo.perform(id, delivery({ dismissal: { type: 'RETIRED_HURT', batter: 'STRIKER' } }), command());
+    value = await repo.perform(id, { kind: 'NEW_BATSMAN', playerName: 'A' }, command());
+    assert.equal(value.players.find(p => p.activeRole === 'STRIKER').playerName, 'A');
+    value = await repo.perform(id, { kind: 'ABANDON' }, command());
+    assert.equal(value.match.result, 'Match abandoned - no result');
+    await repo.perform(id, { kind: 'UNDO' }, command());
+    assert.equal((await repo.getMatch(matchId)).status, 'IN_PROGRESS');
+  } finally { db.close(); }
+});
+
+
+test('penalty runs awarded to fielding team credit its innings and undo restores both innings', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { matchId, inningsId: first } = await start(repo, 2);
+    await repo.perform(first, delivery({ fieldingPenalty: 5, legal: false }), command());
+    await repo.perform(first, { kind: 'SCORE', runs: 6 }, command());
+    await repo.perform(first, { kind: 'END_INNINGS' }, command());
+    const second = await repo.startSecondInnings(matchId, setup);
+    assert.equal(second.runs, 5);
+    assert.equal((await repo.getMatch(matchId)).innings[1].scorecard.extras.penalties, 5);
+    const changed = await repo.perform(second.id, delivery({ fieldingPenalty: 5, legal: false }), command());
+    assert.equal(changed.match.target, 12);
+    let match = await repo.getMatch(matchId);
+    assert.equal(match.innings[0].runs, 11);
+    assert.equal(match.innings[0].scorecard.extras.penalties, 5);
+    await repo.perform(second.id, { kind: 'UNDO' }, command());
+    match = await repo.getMatch(matchId);
+    assert.equal(match.target, 7); assert.equal(match.innings[0].runs, 6);
+  } finally { db.close(); }
+});
+
+
+test('timed out records the incoming player without consuming a ball or crediting the bowler', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { matchId, inningsId: id } = await start(repo, 2, { playersPerSide: 3 });
+    await repo.perform(id, { kind: 'WICKET' }, command());
+    const result = await repo.perform(id, { kind: 'TIMED_OUT', playerName: 'E' }, command());
+    assert.equal(result.wickets, 2); assert.equal(result.ballsInCurrentOver, 1);
+    assert.equal(result.status, 'COMPLETED');
+    assert.equal(result.players.find(p => p.playerName === 'C').wicketsTaken, 1);
+    const card = (await repo.getMatch(matchId)).innings[0].scorecard;
+    assert.equal(card.fallOfWickets[1].playerName, 'E');
+    assert.equal(card.batting.find(p => p.name === 'E').balls, 0);
+    await repo.perform(id, { kind: 'UNDO' }, command());
+    assert.equal((await repo.getInnings(id)).wickets, 1);
+  } finally { db.close(); }
+});
+
+
+test('editing a previous delivery replays later actions atomically and preserves undo', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { inningsId: id } = await start(repo, 2);
+    await repo.perform(id, { kind: 'SCORE', runs: 1 }, command());
+    await repo.perform(id, { kind: 'SCORE', runs: 2 }, command());
+    await repo.perform(id, { kind: 'SCORE', runs: 4 }, command());
+    const correction = { kind: 'EDIT_DELIVERY', sequence: 1, delivery: delivery({ batRuns: 2, completedRuns: 2 }).delivery };
+    const request = command();
+    let score = await repo.perform(id, correction, request);
+    assert.equal(score.runs, 8); assert.equal(score.ballEvents.length, 3); assert.equal(score.ballsInCurrentOver, 3);
+    assert.equal(score.players.find(p => p.playerName === 'A').runs, 8);
+    assert.equal((await repo.perform(id, correction, request)).runs, 8);
+    const failed = { kind: 'EDIT_DELIVERY', sequence: 1, delivery: delivery({ dismissal: { type: 'BOWLED', batter: 'STRIKER' } }).delivery };
+    await assert.rejects(repo.perform(id, failed, command()), /cannot replay/);
+    score = await repo.getInnings(id);
+    assert.equal(score.runs, 8); assert.equal(score.ballEvents.length, 3);
+    score = await repo.perform(id, { kind: 'UNDO' }, command());
+    assert.equal(score.runs, 4); assert.equal(score.ballEvents.length, 2);
+  } finally { db.close(); }
+});
+
+
+test('byes do not prevent a maiden and configured bowling quota rejects extra overs', async () => {
+  const db = await openTestDatabase(); const repo = createCricketRepository(db, randomUUID);
+  try {
+    const { matchId, inningsId: id } = await start(repo, 3, { bowlerOversLimit: 1 });
+    for (let ball = 0; ball < 6; ball++) await repo.perform(id, delivery({ byes: 1, completedRuns: 1 }), command());
+    const card = (await repo.getMatch(matchId)).innings[0].scorecard;
+    assert.equal(card.extras.byes, 6); assert.equal(card.bowling[0].runs, 0); assert.equal(card.bowling[0].maidens, 1);
+    await assert.rejects(repo.perform(id, { kind: 'CHANGE_BOWLER', playerName: 'C' }, command()), /consecutive overs|over limit/);
+    await repo.perform(id, { kind: 'CHANGE_BOWLER', playerName: 'D' }, command());
+    await repo.perform(id, { kind: 'SCORE', runs: 0 }, command());
+    await assert.rejects(repo.perform(id, { kind: 'CHANGE_BOWLER', playerName: 'C', replacement: true }, command()), /over limit/);
+  } finally { db.close(); }
+});
+
+
+test('match centre paginates newest matches and shows their own current innings totals', async () => {
+  const db = await openTestDatabase();
+  let timestamp = Date.UTC(2026, 0, 1);
+  const repo = createCricketRepository(db, randomUUID, () => new Date(timestamp++).toISOString());
+  try {
+    for (let index = 0; index < 30; index++) await repo.createMatch({ team1Name: 'Team ' + index, team2Name: 'Visitors', oversLimit: 2 });
+    const earlier = await start(repo);
+    await repo.perform(earlier.inningsId, { kind: 'SCORE', runs: 4 }, command());
+    const latest = await start(repo);
+    await repo.perform(latest.inningsId, { kind: 'SCORE', runs: 6 }, command());
+    const first = await repo.getMatchPage('all');
+    assert.equal(first.total, 32);
+    assert.equal(first.matches.length, 30);
+    assert.equal(first.hasMore, true);
+    assert.deepEqual(first.matches.slice(0, 2).map(match => [match.id, match.scores[0].runs]), [[latest.matchId, 6], [earlier.matchId, 4]]);
+    const last = first.matches.at(-1);
+    const next = await repo.getMatchPage('all', { id: last.id, createdAt: last.createdAt });
+    assert.equal(next.matches.length, 2);
+    assert.equal(next.hasMore, false);
+    assert.ok(next.matches.every(match => !first.matches.some(item => item.id === match.id)));
+    assert.equal((await repo.getMatchPage('completed')).matches.length, 0);
+  } finally { db.close(); }
+});
+
+test('match analysis follows legal-ball progression and batter attribution after correction', async () => {
+  const db = await openTestDatabase();
+  try {
+    const repo = createCricketRepository(db, randomUUID);
+    const { matchId, inningsId } = await start(repo);
+    await repo.perform(inningsId, { kind: 'SCORE', runs: 4 }, command());
+    await repo.perform(inningsId, { kind: 'WIDE' }, command());
+    await repo.perform(inningsId, { kind: 'NO_BALL' }, command());
+    await repo.perform(inningsId, { kind: 'WICKET' }, command());
+    const original = analyzeInnings((await repo.getMatch(matchId)).innings[0]);
+    assert.deepEqual(original.progression.at(-1), { runs: 6, balls: 2, wickets: 1 });
+    assert.deepEqual(original.matchups[0], { batter: 'A', bowler: 'C', runs: 4, balls: 3, dots: 2, fours: 1, sixes: 0, wickets: 1 });
+    await repo.perform(inningsId, { kind: 'UNDO' }, command());
+    const corrected = analyzeInnings((await repo.getMatch(matchId)).innings[0]);
+    assert.deepEqual(corrected.progression.at(-1), { runs: 6, balls: 1, wickets: 0 });
+    assert.equal(corrected.matchups[0].wickets, 0);
+  } finally { db.close(); }
+});
+
+test('team records include completed matches once and distinguish abandoned matches', async () => {
+  const db = await openTestDatabase();
+  try {
+    const repo = createCricketRepository(db, randomUUID);
+    const team = await repo.createTeam('Tigers'), other = await repo.createTeam('Rangers');
+    const ids = { team1Id: team.id, team2Id: other.id };
+    const first = await start(repo, 1, ids);
+    await repo.perform(first.inningsId, { kind: 'SCORE', runs: 1 }, command());
+    await repo.perform(first.inningsId, { kind: 'END_INNINGS' }, command());
+    const second = await repo.startSecondInnings(first.matchId, { strikerName: 'C', nonStrikerName: 'D', bowlerName: 'A' });
+    await repo.perform(second.id, { kind: 'END_INNINGS' }, command());
+    const abandoned = await start(repo, 1, ids);
+    await repo.perform(abandoned.inningsId, { kind: 'ABANDON' }, command());
+    await start(repo, 1, ids);
+    const teams = await repo.getTeams();
+    const stats = teams.find(row => row.id === team.id).stats;
+    assert.equal(stats.played, 2);
+    assert.equal(stats.won, 1);
+    assert.equal(stats.noResult, 1);
+    assert.equal(stats.inProgress, 1);
+    assert.equal(stats.winPercentage, 100);
+    assert.equal(teams.find(row => row.id === other.id).stats.lost, 1);
   } finally { db.close(); }
 });

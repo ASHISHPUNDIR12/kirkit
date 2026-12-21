@@ -141,10 +141,19 @@ model User {
   id           String    @id @default(cuid())
   email        String    @unique
   passwordHash String
+  firebaseUid String? @unique
+  googleSubject String? @unique
+  emailVerifiedAt DateTime?
+  displayName String?
   createdAt    DateTime  @default(now())
   sessions     Session[]
   matches      Match[]
   teams        Team[]
+  playerProfile PlayerProfile? @relation("ClaimedPlayer")
+  publishedMatches PublishedMatch[]
+  scorebookBackups ScorebookBackup[]
+  phoneClaim PhoneClaim?
+  approvalClaim ProfileApproval?
 }
 
 model Session {
@@ -201,4 +210,120 @@ model MatchAction {
   match       Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
   @@unique([matchId, requestId])
   @@unique([matchId, revision])
+}
+
+// Global identity is independent of team membership and user accounts.
+// The profile itself retains a keyed phone digest and the last four digits.
+model PlayerProfile {
+  id          String   @id @default(cuid())
+  phoneKey    String?  @unique
+  phoneLast4  String?
+  emailKey    String?  @unique
+  displayName String?
+  claimedById String?  @unique
+  claimedBy   User?    @relation("ClaimedPlayer", fields: [claimedById], references: [id], onDelete: SetNull)
+  verifiedAt  DateTime?
+  approvedAt DateTime?
+  approvals ProfileApproval[]
+  createdAt   DateTime @default(now())
+  performances PublishedParticipant[]
+}
+
+model PhoneClaim {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phoneKey  String
+  expiresAt DateTime
+}
+
+// A scorer-owned, revisioned projection of the offline scorebook.
+model PublishedMatch {
+  id           String   @id @default(cuid())
+  ownerId      String
+  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  localMatchId String
+  shareCode    String   @unique
+  revision     Int
+  fingerprint  String
+  journalVersion Int?
+  isPublic     Boolean  @default(false)
+  status       MatchStatus
+  snapshot     Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  participants PublishedParticipant[]
+
+  @@unique([ownerId, localMatchId])
+  @@index([ownerId, updatedAt])
+}
+
+model PublishedParticipant {
+  matchId   String
+  match     PublishedMatch @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  side      Int
+  nameKey   String
+  name      String
+  participantId String?
+  profileId String?
+  profile   PlayerProfile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  metrics   Json
+
+  @@id([matchId, side, nameKey])
+  @@unique([matchId, participantId])
+  @@index([profileId])
+}
+
+
+model ScorebookBackup {
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  localMatchId String
+  revision Int
+  ciphertext String
+  fingerprint String
+  updatedAt DateTime @updatedAt
+
+  @@id([ownerId, localMatchId])
+  @@index([ownerId, updatedAt])
+}
+
+
+// Short-lived, single-use signup challenge. Email and phone are stored as digests.
+model SignupChallenge {
+  tokenHash String @id
+  emailKey String
+  phoneKey String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+
+model GoogleLogin {
+  stateHash String @id
+  pollHash String @unique
+  expiresAt DateTime
+  expectedUserId String? @map("linkUserId")
+  returnUri String?
+  subject String?
+  email String?
+  displayName String?
+  completionHash String?
+  verifier String
+  consumedAt DateTime?
+}
+
+model ProfileApproval {
+  id String @id @default(cuid())
+  requesterId String @unique
+  requester User @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  profileId String
+  profile PlayerProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  displayName String
+  reviewers String[]
+  approvedBy String[]
+  status String @default("PENDING")
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([profileId])
 }

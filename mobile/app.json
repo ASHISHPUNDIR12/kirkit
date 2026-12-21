@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Gully Cricket Score Tracker",
+    "name": "Kirkit",
     "slug": "gully-cricket",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,8 +10,9 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.ashishpundir.kirkit",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#D4F754",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +20,15 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "themeColor": "#D4F754",
+      "backgroundColor": "#D4F754",
+      "splash": {
+        "image": "./assets/splash-icon.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#D4F754"
+      }
     },
     "scheme": "gully-cricket",
     "plugins": [
@@ -27,6 +36,12 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-sharing"
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "fd13a462-8c9b-4a66-acdf-8dfe7c3cf490"
+      }
+    }
   }
 }

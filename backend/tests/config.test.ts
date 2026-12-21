@@ -8,6 +8,7 @@ test('configuration accepts production settings and applies bounded defaults', (
   assert.equal(env.production, true);
   assert.equal(env.legacyScoringEnabled, false);
   assert.equal(env.legacyExportEnabled, false);
+  assert.equal(env.disableAutoSelectFamily, false);
   assert.equal(env.port, 8080);
   assert.equal(env.databasePoolSize, 10);
   assert.deepEqual(env.corsOrigins, ['https://app.example.com', 'http://localhost:8081']);

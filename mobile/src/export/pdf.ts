@@ -26,7 +26,7 @@ export async function exportScorecardPdf(match: MatchDetails): Promise<string> {
       persist: async (base64, name) => {
         const file = new File(Paths.cache, 'scorecards', name);
         file.create({ intermediates: true });
-        file.write(base64, { encoding: EncodingType.Base64 });
+        await file.write(base64, { encoding: EncodingType.Base64 });
         return file.uri;
       },
       canShare: () => Sharing.isAvailableAsync(),

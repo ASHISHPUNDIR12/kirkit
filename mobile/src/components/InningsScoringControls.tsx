@@ -1,13 +1,44 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { ExtraEventType } from '../types/api';
-import { colors, hardShadow } from '../theme/theme';
-type Props = { busy?: boolean; savingRuns: number | null; savingWicket: boolean; savingExtra: boolean; onRuns: (runs: number) => void; onWicket: () => void; onExtra: (eventType: ExtraEventType) => void; };
-export default function InningsScoringControls({ busy = false, savingRuns, savingWicket, savingExtra, onRuns, onWicket, onExtra }: Props) {
-  const disabled = busy || savingRuns !== null || savingWicket || savingExtra;
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import type { DeliveryMode } from './DeliveryEditor';
+import { colors } from '../theme/theme';
+
+type Props = {
+  busy?: boolean; savingRuns: number | null; onRuns: (runs: number) => void; onEvent: (event: DeliveryMode) => void;
+};
+const events: { value: DeliveryMode; label: string }[] = [
+  { value: 'WIDE', label: 'Wide' }, { value: 'NO_BALL', label: 'No ball' },
+  { value: 'BYE', label: 'Bye' }, { value: 'LEG_BYE', label: 'Leg bye' },
+  { value: 'WICKET', label: 'Wicket' }, { value: 'OTHER', label: 'Other' },
+];
+export default function InningsScoringControls({ busy = false, savingRuns, onRuns, onEvent }: Props) {
+  const disabled = busy || savingRuns !== null;
+  const { width, height, fontScale } = useWindowDimensions();
+  const compact = width >= 320 && height < 720 && fontScale <= 1.15;
+  const wideEvents = fontScale > 1.25 || width < 350;
   return <View>
-    <View style={styles.heading}><Text style={styles.title}>Score this ball</Text><Text style={styles.hint}>TAP TO RECORD</Text></View>
-    <View style={styles.grid}>{[0, 1, 2, 3, 4, 6].map(runs => <Pressable key={runs} accessibilityRole="button" accessibilityLabel={runs === 0 ? 'Dot ball, no runs' : `${runs} runs`} accessibilityState={{ disabled, busy: savingRuns === runs }} disabled={disabled} onPress={() => onRuns(runs)} style={({ pressed }) => [styles.run, runs >= 4 && { backgroundColor: colors.lime }, pressed && styles.pressed, disabled && styles.disabled]}><Text style={styles.number}>{savingRuns === runs ? '…' : runs}</Text><Text style={styles.caption}>{runs === 0 ? 'DOT' : runs === 4 ? 'FOUR' : runs === 6 ? 'SIX' : runs === 1 ? 'RUN' : 'RUNS'}</Text></Pressable>)}</View>
-    <View style={styles.extras}>{(['WIDE', 'NO_BALL'] as const).map(eventType => <Pressable key={eventType} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => onExtra(eventType)} style={({ pressed }) => [styles.extra, pressed && styles.pressed, disabled && styles.disabled]}><Text style={styles.extraText}>{eventType === 'WIDE' ? 'Wide' : 'No ball'} <Text style={styles.plus}>+1</Text></Text></Pressable>)}<Pressable accessibilityRole="button" accessibilityState={{ disabled, busy: savingWicket }} disabled={disabled} onPress={onWicket} style={({ pressed }) => [styles.extra, { backgroundColor: colors.coral }, pressed && styles.pressed, disabled && styles.disabled]}><Text style={styles.extraText}>{savingWicket ? 'Saving…' : 'Wicket'}</Text></Pressable></View>
+    <View style={[styles.row,compact&&styles.compactRow]}>{[0, 1, 2, 3, 4, 6].map(runs =>
+      <Pressable key={runs} accessibilityRole="button" accessibilityLabel={runs === 0 ? 'Dot ball' : runs === 4 ? 'Boundary four' : runs === 6 ? 'Boundary six' : `${runs} runs`} accessibilityState={{ disabled, busy: savingRuns === runs }} disabled={disabled} onPress={() => onRuns(runs)}
+        style={({ pressed }) => [styles.run, compact&&styles.compactRun, runs >= 4 && styles.boundary, pressed && styles.pressed, disabled && styles.disabled]}>
+        <Text maxFontSizeMultiplier={1.35} style={[styles.number,compact&&styles.compactNumber]}>{savingRuns === runs ? '…' : runs}</Text>
+      </Pressable>)}</View>
+    <View style={styles.row}>{events.map(event =>
+      <Pressable key={event.value} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={() => onEvent(event.value)}
+        style={({ pressed }) => [styles.event, wideEvents && styles.wideEvent, event.value === 'WICKET' && styles.wicket, pressed && styles.pressed, disabled && styles.disabled]}>
+        <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.eventText,event.value==='WICKET' && styles.wicketText]}>{event.label}</Text>
+      </Pressable>)}</View>
   </View>;
 }
-const styles = StyleSheet.create({ heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 12 }, title: { color: colors.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.3 }, hint: { color: colors.muted, fontSize: 9, letterSpacing: 1 }, grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 }, run: { ...hardShadow, flexBasis: '30%', flexGrow: 1, minHeight: 76, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 5, alignItems: 'center', justifyContent: 'center', padding: 8 }, number: { color: colors.ink, fontSize: 30, fontWeight: '900', fontVariant: ['tabular-nums'] }, caption: { color: colors.ink, fontSize: 9, fontWeight: '700', letterSpacing: 1, marginTop: 2 }, extras: { flexDirection: 'row', gap: 8 }, extra: { flex: 1, minHeight: 50, paddingHorizontal: 6, paddingVertical: 10, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 4, backgroundColor: colors.lavender, alignItems: 'center', justifyContent: 'center' }, extraText: { color: colors.ink, fontSize: 13, fontWeight: '800', textAlign: 'center' }, plus: { fontWeight: '400' }, pressed: { transform: [{ translateY: 2 }, { translateX: 2 }], boxShadow: '0px 0px 0px transparent' }, disabled: { opacity: 0.5 } });
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 7 },
+  compactRow: {flexWrap:"nowrap",gap:5},
+  compactRun: {flexBasis:0,flexGrow:1,minWidth:44,minHeight:49},
+  compactNumber: {fontSize:23},
+  run: { flexBasis: '30%', flexGrow: 1, minWidth: 88, minHeight: 52, backgroundColor: colors.subtle, borderWidth: 1, borderColor: '#C5D3CB', borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  boundary: { backgroundColor: colors.lime, borderColor: colors.limeBorder },
+  number: { color: colors.ink, fontSize: 27, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  event: { flexBasis: '30%', flexGrow: 1, minWidth: 92, minHeight: 46, borderWidth: 1, borderColor: '#C5D3CB', borderRadius: 11, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  wideEvent: { flexBasis: '46%', minWidth: 120 },
+  wicket: { backgroundColor: '#A62D2A', borderColor: '#8B2320' }, wicketText: { color: colors.white },
+  eventText: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  pressed: { opacity: 0.75, transform: [{scale:0.97}] }, disabled: { opacity: 0.5 },
+});

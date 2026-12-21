@@ -1,6 +1,9 @@
+const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
+// The scoring core is shared with the backend without exposing server modules.
+config.watchFolders = [...(config.watchFolders ?? []), path.resolve(__dirname, "../backend/src/cricket-core")];
 
 // expo-sqlite's web worker imports its SQLite WASM binary as an asset.
 if (!config.resolver.assetExts.includes('wasm')) {

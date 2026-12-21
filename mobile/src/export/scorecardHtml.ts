@@ -1,33 +1,28 @@
 import type { MatchDetails } from '../types/api';
+import { deliveryLabel, eventOutcome } from '../cricket/scorecard.ts';
 import { scorecardPdfStats } from './scorecardStats.ts';
 
 const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const oversText = (overs: number, balls: number) => `${overs}.${balls}`;
-const eventLabel: Record<string, string> = {
-  DOT: 'Dot', ONE: '1 run', TWO: '2 runs', THREE: '3 runs', FOUR: 'Four', SIX: 'Six',
-  WICKET: 'Wicket', WIDE: 'Wide', NO_BALL: 'No-ball', BYE: 'Bye', LEG_BYE: 'Leg-bye',
-};
-
 function renderInnings(inning: MatchDetails['innings'][number]) {
   const card = inning.scorecard;
   const stats = scorecardPdfStats(inning);
   const overs = oversText(inning.completedOvers, inning.ballsInCurrentOver);
   const battingRows = stats.batting.length
-    ? stats.batting.map(player => `<tr><td class="player"><strong>${escapeHtml(player.name)}</strong><small>${player.isOut ? 'Out (dismissal detail not recorded)' : 'not out'}</small></td><td>${player.runs}</td><td>${player.balls}</td><td>${player.fours}</td><td>${player.sixes}</td><td>${player.strikeRate ?? '—'}</td></tr>`).join('')
+    ? stats.batting.map(player => `<tr><td class="player"><strong>${escapeHtml(player.name)}</strong><small>${escapeHtml(player.dismissal ?? (player.isOut ? 'Out (dismissal detail not recorded)' : 'not out'))}</small></td><td>${player.runs}</td><td>${player.balls}</td><td>${player.fours}</td><td>${player.sixes}</td><td>${player.strikeRate ?? '—'}</td></tr>`).join('')
     : '<tr><td class="empty" colspan="6">No batting entries recorded.</td></tr>';
   const bowlingRows = stats.bowling.length
-    ? stats.bowling.map(player => `<tr><td class="player"><strong>${escapeHtml(player.name)}</strong></td><td>${player.overs}</td><td>${player.maidens ?? '—'}</td><td>${player.runs}</td><td>${player.wickets}</td><td>${player.economy ?? '—'}</td></tr>`).join('')
-    : '<tr><td class="empty" colspan="6">No bowling entries recorded.</td></tr>';
+    ? stats.bowling.map(player => `<tr><td class="player"><strong>${escapeHtml(player.name)}</strong></td><td>${player.overs}</td><td>${player.maidens ?? '—'}</td><td>${player.runs}</td><td>${player.wickets}</td><td>${player.economy ?? '—'}</td><td>${player.average ?? '—'}</td><td>${player.strikeRate ?? '—'}</td></tr>`).join('')
+    : '<tr><td class="empty" colspan="8">No bowling entries recorded.</td></tr>';
 
   // Only show fall of wickets when every saved wicket event is represented by
   // the source scorecard calculation. Dismissal type/fielder are not in v1.
   const events = [...inning.ballEvents].sort((a, b) => a.sequence - b.sequence);
-  const wicketEvents = events.filter(event => event.eventType === 'WICKET');
+  const wicketEvents = events.filter(event => eventOutcome(event).wicket);
   const fowIsReliable = wicketEvents.length === inning.wickets && card.fallOfWickets.length === inning.wickets;
   const fallRows = fowIsReliable && card.fallOfWickets.length
-    ? card.fallOfWickets.map((wicket, index) => {
-      const event = wicketEvents[index];
-      const over = event.ballNumber === 6 ? `${event.overNumber}.0` : `${event.overNumber}.${event.ballNumber}`;
+    ? card.fallOfWickets.map(wicket => {
+      const over = wicket.overs;
       return `<tr><td class="player">${escapeHtml(wicket.playerName)}</td><td>${wicket.runs}/${wicket.wicket}</td><td>${over}</td></tr>`;
     }).join('')
     : '';
@@ -40,15 +35,17 @@ function renderInnings(inning: MatchDetails['innings'][number]) {
         : '';
 
   const status = inning.status === 'COMPLETED' ? 'Innings complete' : 'In progress';
-  const extras = [`Wides ${card.extras.wides}`, `No-balls ${card.extras.noBalls}`].join(' · ');
-  const eventRows = events.map(event => `<tr><td>${event.overNumber}.${event.ballNumber}</td><td>${escapeHtml(event.bowlerName)}</td><td>${escapeHtml(event.batsmanName)}</td><td>${eventLabel[event.eventType] ?? escapeHtml(event.eventType)}</td><td>${event.runs}</td></tr>`).join('');
+  const extras = [`Wides ${card.extras.wides}`, `No-balls ${card.extras.noBalls}`, `Byes ${card.extras.byes ?? 0}`, `Leg-byes ${card.extras.legByes ?? 0}`, `Penalty ${card.extras.penalties ?? 0}`].join(' · ');
+  const eventRows = events.map(event => `<tr><td>${event.overNumber}.${event.ballNumber}</td><td>${escapeHtml(event.bowlerName)}</td><td>${escapeHtml(event.batsmanName)}</td><td>${escapeHtml(deliveryLabel(event))}</td><td>${event.runs}</td></tr>`).join('');
 
   return `<section class="innings">
     <div class="innings-heading"><span>${escapeHtml(inning.battingTeamName)}</span><strong>${inning.runs}-${inning.wickets} <small>(${overs})</small></strong></div>
-    <p class="innings-meta">${inning.inningsNumber === 1 ? 'First innings' : inning.inningsNumber === 2 ? 'Second innings' : `Innings ${inning.inningsNumber}`} · ${escapeHtml(inning.bowlingTeamName)} bowling · ${status}</p>
+    <p class="innings-meta">${inning.inningsNumber === 1 ? 'First innings' : inning.inningsNumber === 2 ? 'Second innings' : `Innings ${inning.inningsNumber}`} · ${escapeHtml(inning.bowlingTeamName)} bowling · ${status}${inning.endReason ? ` · ${escapeHtml(inning.endReason.replaceAll("_", " ").toLowerCase())}` : ""}</p>
     <h3>Batting</h3><table><colgroup><col class="player-col"><col><col><col><col><col></colgroup><thead><tr><th>Batsman</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>${battingRows}</tbody></table>
     <div class="innings-total"><span>Extras <small>(${extras})</small></span><strong>${inning.runs}-${inning.wickets} <small>(${overs} overs)</small></strong><span>Run rate <b>${card.runRate ?? '—'}</b></span></div>
-    <h3>Bowling</h3><table><colgroup><col class="player-col"><col><col><col><col><col></colgroup><thead><tr><th>Bowler</th><th>O</th><th>M</th><th>R</th><th>W</th><th>ER</th></tr></thead><tbody>${bowlingRows}</tbody></table>
+    <h3>Bowling</h3><table><colgroup><col style="width:30%"><col><col><col><col><col><col><col></colgroup><thead><tr><th>Bowler</th><th>O</th><th>M</th><th>R</th><th>W</th><th>ER</th><th>AVG</th><th>SR</th></tr></thead><tbody>${bowlingRows}</tbody></table>
+    ${card.fielding?.length ? `<h3>Fielding</h3><table><thead><tr><th>Fielder</th><th>Catches</th><th>Stumpings</th><th>Run-outs</th></tr></thead><tbody>${card.fielding.map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${p.catches}</td><td>${p.stumpings}</td><td>${p.runOuts}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${inning.awardedPenaltyRuns ? `<p class="quiet">${inning.awardedPenaltyRuns} penalty runs awarded while fielding.</p>` : ''}
     ${fallSection}
     ${eventRows ? `<div class="deliveries"><h3>Ball-by-ball details</h3><table><thead><tr><th>Over</th><th>Bowler</th><th>Batsman</th><th>Event</th><th>Runs</th></tr></thead><tbody>${eventRows}</tbody></table></div>` : ''}
   </section>`;
@@ -56,7 +53,7 @@ function renderInnings(inning: MatchDetails['innings'][number]) {
 
 export function scorecardHtml(match: MatchDetails): string {
   const innings = [...match.innings].sort((a, b) => a.inningsNumber - b.inningsNumber);
-  const dateValue = new Date(match.createdAt);
+  const dateValue = new Date(match.scheduledAt ?? match.createdAt);
   const date = Number.isNaN(dateValue.valueOf()) ? 'Date unavailable' : dateValue.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   const toss = match.tossWinner && match.tossDecision
     ? `${escapeHtml(match.tossWinner)} won toss, chose to ${match.tossDecision === 'BAT' ? 'bat' : 'bowl'}`

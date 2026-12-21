@@ -1,0 +1,11 @@
+ALTER TABLE "User" ADD COLUMN "firebaseUid" TEXT, ADD COLUMN "googleSubject" TEXT, ADD COLUMN "emailVerifiedAt" TIMESTAMP(3), ADD COLUMN "displayName" TEXT;
+CREATE UNIQUE INDEX "User_firebaseUid_key" ON "User"("firebaseUid");
+CREATE UNIQUE INDEX "User_googleSubject_key" ON "User"("googleSubject");
+ALTER TABLE "PlayerProfile" ADD COLUMN "approvedAt" TIMESTAMP(3);
+CREATE TABLE "GoogleLogin" ("stateHash" TEXT NOT NULL, "pollHash" TEXT NOT NULL, "expiresAt" TIMESTAMP(3) NOT NULL, "linkUserId" TEXT, "subject" TEXT, "email" TEXT, "displayName" TEXT, "completionHash" TEXT, "verifier" TEXT NOT NULL, "consumedAt" TIMESTAMP(3), CONSTRAINT "GoogleLogin_pkey" PRIMARY KEY ("stateHash"));
+CREATE UNIQUE INDEX "GoogleLogin_pollHash_key" ON "GoogleLogin"("pollHash");
+CREATE TABLE "ProfileApproval" ("id" TEXT NOT NULL, "requesterId" TEXT NOT NULL, "profileId" TEXT NOT NULL, "displayName" TEXT NOT NULL, "reviewers" TEXT[], "approvedBy" TEXT[], "status" TEXT NOT NULL DEFAULT 'PENDING', "expiresAt" TIMESTAMP(3) NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "ProfileApproval_pkey" PRIMARY KEY ("id"));
+CREATE UNIQUE INDEX "ProfileApproval_requesterId_key" ON "ProfileApproval"("requesterId");
+CREATE INDEX "ProfileApproval_profileId_idx" ON "ProfileApproval"("profileId");
+ALTER TABLE "ProfileApproval" ADD CONSTRAINT "ProfileApproval_requesterId_fkey" FOREIGN KEY ("requesterId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "ProfileApproval" ADD CONSTRAINT "ProfileApproval_profileId_fkey" FOREIGN KEY ("profileId") REFERENCES "PlayerProfile"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -5,6 +5,10 @@ import { requireAuth } from "./middleware/auth.js";
 import { randomUUID } from "node:crypto";
 import { env } from "./utils/env.js";
 import express from "express";
+import { logger } from "./utils/logger.js";
+import { backupRouter } from "./routes/backupRoutes.js";
+import { scorebookRouter } from "./routes/scorebookRoutes.js";
+import { publicScoreRouter } from "./routes/publicScoreRoutes.js";
 import type { ErrorRequestHandler } from "express";
 import { healthRouter } from "./routes/healthRoutes.js";
 import { matchRouter } from "./routes/matchRoutes.js";
@@ -20,15 +24,13 @@ app.use((request, response, next) => {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Cache-Control", "no-store");
   response.on("finish", () => {
-    if (process.env.NODE_ENV !== "test")
-      console.log(
-        JSON.stringify({
-          requestId,
-          method: request.method,
-          status: response.statusCode,
-          durationMs: Math.round(performance.now() - started),
-        }),
-      );
+    logger.info("http.request", {
+      requestId,
+      method: request.method,
+      path: request.route?.path ? request.baseUrl + request.route.path : undefined,
+      status: response.statusCode,
+      durationMs: Math.round(performance.now() - started),
+    });
   });
   if (app.locals.shuttingDown) {
     response.setHeader("Connection", "close");
@@ -52,6 +54,10 @@ app.use(
 app.get("/live", (_request, response) => {
   response.json({ status: "ok" });
 });
+// Scorebook uploads are separately bounded and authenticated before parsing.
+app.use("/v2/scorebooks", requireAuth, express.json({ limit: "16mb" }), backupRouter);
+app.use("/scorebooks", requireAuth, express.json({ limit: "4mb" }), scorebookRouter);
+app.use("/public/matches", publicScoreRouter);
 app.use(express.json({ limit: "16kb" }));
 app.use(healthRouter);
 app.use("/auth", authRouter);
@@ -79,7 +85,9 @@ const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
   } else if (error?.type === "entity.too.large") {
     response.status(413).json({ error: "Request body is too large." });
   } else {
-    console.error("Unexpected API request error.");
+    logger.error("http.unhandled_error", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
     response
       .status(500)
       .json({ error: "Something went wrong. Please try again." });

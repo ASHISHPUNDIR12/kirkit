@@ -20,3 +20,9 @@ export function resolveApiConfig(raw: string | undefined, platform: string) {
     return invalid("EXPO_PUBLIC_API_URL is not a valid HTTP(S) backend address.");
   }
 }
+
+export function scorecardUrl(shareCode: string, apiUrl: string, publicOrigin?: string) {
+  const origin = publicOrigin?.trim() ? resolveApiConfig(publicOrigin, 'web') : null;
+  if (origin?.error) throw new Error('The public scorecard address is invalid.');
+  return `${origin?.url ?? apiUrl}/public/matches/${encodeURIComponent(shareCode)}`;
+}

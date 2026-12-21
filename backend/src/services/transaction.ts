@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "./database.js";
+import { env } from "../utils/env.js";
 
 export const transactionContext = new AsyncLocalStorage<Prisma.TransactionClient>();
 
@@ -14,6 +15,8 @@ export async function serializableTransaction<T>(
     try {
       return await prisma.$transaction(tx => transactionContext.run(tx, () => work(tx)), {
         isolationLevel: "Serializable",
+        maxWait: env.databaseTimeoutMs,
+        timeout: Math.max(30_000, env.databaseTimeoutMs),
       });
     } catch (error) {
       if (

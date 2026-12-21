@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveApiConfig } from '../src/services/apiConfig.ts';
+import { resolveApiConfig, scorecardUrl } from '../src/services/apiConfig.ts';
 
 test('physical devices need an explicit reachable address', () => {
   for (const value of [undefined, '', 'http://0.0.0.0:3000']) {
@@ -31,4 +31,11 @@ test('invalid configuration never discloses embedded credentials', () => {
     assert.ok(config.error);
     assert.ok(!config.error.includes('secret'));
   }
+});
+
+test('shared scorecards use the configured public origin instead of the LAN API', () => {
+  const code = 'abc123';
+  assert.equal(scorecardUrl(code, 'http://192.168.1.10:3000', 'https://scores.example.com/'), 'https://scores.example.com/public/matches/abc123');
+  assert.equal(scorecardUrl(code, 'https://api.example.com'), 'https://api.example.com/public/matches/abc123');
+  assert.throws(() => scorecardUrl(code, 'http://192.168.1.10:3000', 'https://example.com/private'), /public scorecard address/);
 });

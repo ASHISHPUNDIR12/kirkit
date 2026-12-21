@@ -9,7 +9,7 @@ phone over your local network. This routine does not depend on an Expo tunnel.
 - Connect the laptop and phone to the same trusted Wi-Fi, or connect the laptop
   to the phone's hotspot.
 - Keep that Windows Wi-Fi network profile set to **Private**.
-- Have Expo Go installed on the phone.
+- Have an Expo Go version compatible with SDK 58 installed on the phone. On Android, a matching version is available at https://expo.dev/go if the store version targets a newer SDK.
 - First-time setup for the offline update: in a WSL terminal run the command
   below from `mobile/`. It installs the versions that match this Expo SDK and
   refreshes `package-lock.json`. Do this once when the network is available.
@@ -26,8 +26,7 @@ that command; it does not change your npm configuration files.
 
 - Have the project dependencies installed before starting.
 
-Cricket matches now save to SQLite on the phone. The backend is used for sign-in
-and sign-up; normal scoring does not need Neon or a reachable backend. Existing
+Cricket matches now save to SQLite on the phone. The backend is used for Google sign-in and scorebook sync. Normal scoring still works without a reachable backend. Existing
 Neon matches remain in place. See [the offline-first guide](docs/OFFLINE-FIRST.md)
 if you need to copy those matches onto a new phone.
 

@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import { app } from "../src/app.js";
+import { mockGoogleSignup, verifiedSignup } from "./helpers/signup.js";
+
 import { prisma } from "../src/services/database.js";
 
 test("match API validates, persists, lists newest first, and handles database errors", async () => {
@@ -14,7 +16,7 @@ test("match API validates, persists, lists newest first, and handles database er
   assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}/matches`;
   let token = "";
-  const email = `${randomUUID()}@example.test`;
+  const email = `${randomUUID()}@gmail.com`;
   const fetch = (input: string, options: RequestInit = {}) => {
     const headers = new Headers(options.headers);
     headers.set("Authorization", `Bearer ${token}`);
@@ -27,17 +29,9 @@ test("match API validates, persists, lists newest first, and handles database er
       body: JSON.stringify(body),
     });
 
+  const signupProvider = mockGoogleSignup();
   try {
-    const signup = await globalThis.fetch(
-      `http://127.0.0.1:${address.port}/auth/signup`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password: "integration-password-123" }),
-      },
-    );
-    assert.equal(signup.status, 201);
-    token = (await signup.json()).token;
+    token = (await verifiedSignup(`http://127.0.0.1:${address.port}`,email)).token;
     for (const body of [
       {},
       { team1Name: prefix, team2Name: "Warriors", oversLimit: 0 },
@@ -527,6 +521,8 @@ test("match API validates, persists, lists newest first, and handles database er
         "Unable to load matches. Please try again shortly.",
       );
     } finally {
+    signupProvider.restore();
+
       prisma.match.findMany = original;
     }
   } finally {

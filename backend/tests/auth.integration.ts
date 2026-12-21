@@ -1,10 +1,12 @@
 import "./setupIntegration.js";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import { app } from "../src/app.js";
 import { prisma } from "../src/services/database.js";
+import { mockGoogleSignup, verifiedSignup } from "./helpers/signup.js";
+
 import { digest } from "../src/middleware/auth.js";
 
 test("auth protects matches, limits attempts, expires sessions and revokes logout", async () => {
@@ -13,8 +15,11 @@ test("auth protects matches, limits attempts, expires sessions and revokes logou
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`;
-  const emails = [0, 1].map(() => `${randomUUID()}@example.test`);
-  const password = "correct-horse-battery-staple";
+  const emails = [0, 1].map(() => `${randomUUID()}@gmail.com`);
+
+  const signupProvider = mockGoogleSignup();
+
+
   const request = (path: string, body?: unknown, token?: string, headers: Record<string, string> = {}) =>
     fetch(`${base}${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -37,46 +42,19 @@ test("auth protects matches, limits attempts, expires sessions and revokes logou
       413,
     );
     assert.equal((await request("/matches")).status, 401);
-    assert.equal(
-      (await request("/auth/signup", { email: emails[0], password: "weak" }))
-        .status,
-      400,
-    );
-    const signup = await request("/auth/signup", {
-      email: emails[0].toUpperCase(),
-      password,
-    });
-    assert.equal(signup.status, 201);
-    const first = await signup.json();
+    for (const route of ['/auth/login','/auth/signup','/auth/signup/email/start','/auth/signup/phone/start']) {
+      assert.equal((await request(route, {})).status, 410);
+    }
+    const first=await verifiedSignup(base,emails[0]);
+    assert.equal(await prisma.playerProfile.count({where:{claimedById:first.user.id}}),0);
     assert.equal(first.user.email, emails[0]);
     assert.equal(first.user.passwordHash, undefined);
-    const stored = await prisma.session.findUniqueOrThrow({
-      where: { tokenHash: digest(first.token) },
-    });
-    assert.notEqual(stored.tokenHash, first.token);
-    assert.equal(
-      (await request("/auth/signup", { email: emails[0], password })).status,
-      409,
-    );
-    assert.equal(
-      (
-        await request("/auth/login", {
-          email: emails[0],
-          password: "wrong-password-here",
-        })
-      ).status,
-      401,
-    );
-    const login = await request("/auth/login", { email: emails[0], password });
-    assert.equal(login.status, 200);
-    const session = await login.json();
-    assert.equal(
-      (await request("/auth/me", undefined, session.token)).status,
-      200,
-    );
-    const second = await (
-      await request("/auth/signup", { email: emails[1], password })
-    ).json();
+    const stored=await prisma.session.findUniqueOrThrow({where:{tokenHash:digest(first.token)}});
+    assert.notEqual(stored.tokenHash,first.token);
+    const session=await verifiedSignup(base,emails[0]);
+    assert.equal(session.user.id,first.user.id);
+    assert.equal((await request("/auth/me",undefined,session.token)).status,200);
+    const second=await verifiedSignup(base,emails[1]);
     const created = await request(
       "/matches",
       { team1Name: "Auth A", team2Name: "Auth B", oversLimit: 2 },
@@ -159,24 +137,19 @@ test("auth protects matches, limits attempts, expires sessions and revokes logou
       (await request("/matches", undefined, session.token)).status,
       401,
     );
-    await prisma.authThrottle.upsert({
-      where: { key: digest(`email:${emails[1]}`) },
-      create: {
-        key: digest(`email:${emails[1]}`),
-        hits: 10,
-        expiresAt: new Date(Date.now() + 60000),
-      },
-      update: { hits: 10, expiresAt: new Date(Date.now() + 60000) },
-    });
-    assert.equal(
-      (await request("/auth/login", { email: emails[1], password })).status,
-      429,
-    );
+    const poll=randomBytes(32).toString('hex');
+    const throttleKey=digest('google-finish:'+digest(poll));
+    await prisma.authThrottle.upsert({where:{key:throttleKey},create:{key:throttleKey,hits:5,expiresAt:new Date(Date.now()+60000)},update:{hits:5,expiresAt:new Date(Date.now()+60000)}});
+    assert.equal((await request('/auth/google/finish',{poll,proof:randomBytes(32).toString('hex')})).status,429);
+    await prisma.authThrottle.delete({where:{key:throttleKey}});
   } finally {
+    signupProvider.restore();
     await prisma.match.deleteMany({
       where: { owner: { email: { in: emails } } },
     });
     await prisma.user.deleteMany({ where: { email: { in: emails } } });
+
+
     await prisma.authThrottle.deleteMany({
       where: { key: { in: emails.map((email) => digest(`email:${email}`)) } },
     });

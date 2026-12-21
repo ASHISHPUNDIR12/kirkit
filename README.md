@@ -2,15 +2,14 @@
 
 All 12 milestones are complete: an Expo + React Native mobile app, TypeScript
 Express backend, and PostgreSQL persistence for complete gully-cricket matches.
-Email/password signup and login protect every match and innings endpoint.
+Google sign-in protects every match and innings endpoint.
 See [deployment instructions](backend/DEPLOYMENT.md) for production setup,
 authentication API details, and migration requirements.
 
 ## Scoring and roster features
 
 Undo, duplicate-score protection, saved teams/players, career statistics and full
-scorecards are implemented. Read the [feature and migration guide](docs/SCORING-FEATURES.md)
-before starting the updated backend. Live sharing is not included.
+scorecards are implemented. Optional live scorecard publishing and email-linked career profiles use the offline-first sync workflow described in [the offline-first guide](docs/OFFLINE-FIRST.md).
 
 ## Requirements
 
@@ -108,7 +107,7 @@ npm start
 ```
 
 Scan the QR code with Expo Go. Use an Expo Go version compatible with the app's
-Expo SDK 57. You can also press `a` for an installed Android emulator, or `i` for
+Expo SDK 58. You can also press `a` for an installed Android emulator, or `i` for
 an iOS simulator on macOS. For a browser preview, run `npm run web`.
 
 Home displays **Start New Match** and **Previous Matches**, loaded from the
@@ -352,7 +351,7 @@ player updates, cascade deletion, unique innings/event ordering, and rejection
 of orphan player records. All test records were rolled back. `/health` continues
 to report a connected database.
 
-Setup follows the official [Expo SDK 57 documentation](https://docs.expo.dev/versions/v57.0.0/)
+Setup follows the official [Expo SDK 58 documentation](https://docs.expo.dev/versions/v58.0.0/)
 and [Prisma 7 PostgreSQL setup](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/postgresql).
 
 ## Milestone 1 verification
@@ -440,6 +439,8 @@ mobile/
   src/services/api.ts
   src/types/api.ts
   public/phone-preview.html
+  public/favicon.png
+  assets/kirkit.png  # source logo
   assets/icon.png
   assets/favicon.png
   assets/splash-icon.png

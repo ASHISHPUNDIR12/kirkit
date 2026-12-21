@@ -1,8 +1,14 @@
 {
+  "cli": {
+    "appVersionSource": "remote"
+  },
   "build": {
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://kirkit-ophj.onrender.com"
+      },
       "android": {
         "buildType": "apk"
       }

@@ -1,12 +1,10 @@
 import TextField from "../../components/TextField";
 import PrimaryButton from "../../components/PrimaryButton";
 import { colors, ui, hardShadow } from "../../theme/theme";
-import NameChoices from "../../components/NameChoices";
 import { useTeams } from "../../hooks/useTeams";
 import { useCallback, useRef, useState } from "react";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,8 +14,15 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import DeliveryEditor, { type DeliveryMode } from '../../components/DeliveryEditor';
+import ScoringSheet from '../../components/ScoringSheet';
+import ShotDirectionPicker from '../../components/ShotDirectionPicker';
+import PlayerPicker from '../../components/PlayerPicker';
+import { deliveryFor } from '../../cricket/engine';
+import { deliveryLabel, eventOutcome } from '../../cricket/scorecard';
 import InningsScoringControls from "../../components/InningsScoringControls";
 import InningsPlayersCard from "../../components/InningsPlayersCard";
+import { ScoreboardSkeleton } from "../../components/Skeleton";
 import {
   addNewBatsman as saveNewBatsman,
   changeBowler as saveNextBowler,
@@ -25,12 +30,10 @@ import {
   finishMatch as finishSavedMatch,
   getInnings,
   undoLastAction,
-  recordExtra as saveExtra,
-  recordScore,
-  recordWicket as saveWicket,
+  recordScore, recordDelivery, swapStrike, replaceBowler, reviseTarget, abandonMatch, rewindDelivery, timeOutBatter, editDelivery,
   startSecondInnings as createSecondInnings,
 } from "../../services/api";
-import type { ExtraEventType, ScoreboardInnings } from "../../types/api";
+import type { Delivery, ScoreboardInnings, ShotZone } from "../../types/api";
 
 export default function ScoreScreen() {
   const { inningsId: rawInningsId } = useLocalSearchParams<{
@@ -46,8 +49,17 @@ export default function ScoreScreen() {
   const [changingBowler, setChangingBowler] = useState(false);
   const [newBatsmanName, setNewBatsmanName] = useState("");
   const [savingBatsman, setSavingBatsman] = useState(false);
-  const [savingWicket, setSavingWicket] = useState(false);
-  const [savingExtra, setSavingExtra] = useState(false);
+  const [savingDetail, setSavingDetail] = useState(false);
+  const [shotRuns, setShotRuns] = useState<number | null>(null);
+  const [shotZone, setShotZone] = useState<ShotZone | undefined>();
+  const [editor, setEditor] = useState<DeliveryMode | null>(null);
+  const [tool, setTool] = useState<'menu' | 'replace' | 'target' | 'history' | 'end' | 'abandon' | null>(null);
+  const [replacement, setReplacement] = useState('');
+  const [revisedOvers, setRevisedOvers] = useState('');
+  const [revisedTarget, setRevisedTarget] = useState('');
+  const [rewindSequence, setRewindSequence] = useState('');
+  const [rewindConfirm, setRewindConfirm] = useState(false);
+  const [editingPrevious, setEditingPrevious] = useState(false);
   const [endingInnings, setEndingInnings] = useState(false);
   const [secondStriker, setSecondStriker] = useState("");
   const [secondNonStriker, setSecondNonStriker] = useState("");
@@ -56,14 +68,29 @@ export default function ScoreScreen() {
   const [error, setError] = useState("");
   const saving = useRef(false);
   const [undoing, setUndoing] = useState(false);
-  const [confirmEnd, setConfirmEnd] = useState(false);
   const { teams } = useTeams();
-  const busy = savingRuns !== null || changingBowler || savingBatsman || savingWicket || savingExtra || endingInnings || startingSecond || undoing;
+  const busy = savingRuns !== null || changingBowler || savingBatsman || savingDetail || endingInnings || startingSecond || undoing;
   const battingId = innings?.battingTeamName === innings?.match.team1Name ? innings?.match.team1Id : innings?.match.team2Id;
   const bowlingId = innings?.battingTeamName === innings?.match.team1Name ? innings?.match.team2Id : innings?.match.team1Id;
-  const battingNames = teams.find(team => team.id === battingId)?.players.map(player => player.name) ?? [];
-  const bowlingNames = teams.find(team => team.id === bowlingId)?.players.map(player => player.name) ?? [];
+  const battingSquad = innings?.battingTeamName === innings?.match.team1Name ? innings?.match.team1Squad : innings?.match.team2Squad;
+  const bowlingSquad = innings?.battingTeamName === innings?.match.team1Name ? innings?.match.team2Squad : innings?.match.team1Squad;
+  const battingNames = battingSquad ?? teams.find(team => team.id === battingId)?.players.map(player => player.name) ?? [];
+  const bowlingNames = bowlingSquad ?? teams.find(team => team.id === bowlingId)?.players.map(player => player.name) ?? [];
 
+  function openTool(value: typeof tool) {
+    setError(''); setTool(value); setRewindConfirm(false); setEditingPrevious(false);
+    if (value !== 'history') setRewindSequence('');
+  }
+  function openEditor(value: DeliveryMode) {
+    setError(''); setEditor(value);
+  }
+  function closeEditor() { setEditor(null); setError(''); }
+  function openDelivery(sequence: number) {
+    openTool('history');
+    setRewindSequence(String(sequence));
+    const event = innings?.ballEvents.find(item => item.sequence === sequence);
+    if (event?.delivery?.dismissal?.type !== 'TIMED_OUT') setEditingPrevious(true);
+  }
   async function undo() {
     if (!innings || saving.current) return;
     saving.current = true; setUndoing(true); setError("");
@@ -125,6 +152,9 @@ export default function ScoreScreen() {
 
   async function addRuns(runs: number) {
     if (!inningsId || saving.current) return;
+    if (innings?.match.wagonWheelEnabled && runs > 0) {
+      setShotRuns(runs); setShotZone(undefined); setError(''); return;
+    }
     saving.current = true;
     setSavingRuns(runs);
     setError("");
@@ -163,23 +193,22 @@ export default function ScoreScreen() {
     }
   }
 
-  async function recordWicket() {
-    if (!inningsId || saving.current) return;
-    saving.current = true;
-    setSavingWicket(true);
-    setError("");
-    try {
-      setInnings(await saveWicket(inningsId, innings?.match.revision));
-    } catch (wicketError) {
-      setError(
-        wicketError instanceof Error
-          ? wicketError.message
-          : "Unable to record the wicket.",
-      );
-    } finally {
-      saving.current = false;
-      setSavingWicket(false);
-    }
+  async function performDetail(work: () => Promise<ScoreboardInnings>) {
+    if (saving.current) return false;
+    saving.current = true; setSavingDetail(true); setError('');
+    try { setInnings(await work()); return true; }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to save action.'); return false; }
+    finally { saving.current = false; setSavingDetail(false); }
+  }
+
+  async function saveDelivery(delivery: Delivery) {
+    return performDetail(() => recordDelivery(inningsId, delivery, innings?.match.revision));
+  }
+
+  async function saveShot(zone?: ShotZone) {
+    if (shotRuns === null) return;
+    const delivery = { ...deliveryFor({ kind: 'SCORE', runs: shotRuns }), shotZone: zone };
+    if (await saveDelivery(delivery)) { setShotRuns(null); setShotZone(undefined); }
   }
 
   async function addNewBatsman() {
@@ -199,25 +228,6 @@ export default function ScoreScreen() {
     } finally {
       saving.current = false;
       setSavingBatsman(false);
-    }
-  }
-
-  async function addExtra(eventType: ExtraEventType) {
-    if (!inningsId || saving.current) return;
-    saving.current = true;
-    setSavingExtra(true);
-    setError("");
-    try {
-      setInnings(await saveExtra(inningsId, eventType, innings?.match.revision));
-    } catch (extraError) {
-      setError(
-        extraError instanceof Error
-          ? extraError.message
-          : "Unable to record the extra.",
-      );
-    } finally {
-      saving.current = false;
-      setSavingExtra(false);
     }
   }
 
@@ -283,6 +293,7 @@ export default function ScoreScreen() {
     }
   }
 
+  const selectedDelivery = innings?.ballEvents.find(event => String(event.sequence) === rewindSequence);
   const striker = innings?.players.find(
     (player) => player.activeRole === "STRIKER",
   );
@@ -306,26 +317,41 @@ export default function ScoreScreen() {
     innings.ballsInCurrentOver === 0,
   );
 
+  const deliveryTotals = innings?.ballEvents.reduce((total,event) => {
+    const outcome = eventOutcome(event);
+    return {
+      extras: total.extras + outcome.wides + outcome.noBalls + outcome.byes + outcome.legByes + outcome.penalties,
+      boundaries: total.boundaries + Number(outcome.boundary === 4 || outcome.boundary === 6),
+    };
+  }, { extras: innings?.awardedPenaltyRuns ?? 0, boundaries: 0 });
   return (
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to Home"
-          onPress={() => router.replace("/")}
-          style={styles.back}
-        >
-          <Text style={styles.backText}>← Match centre</Text>
-        </Pressable>
-        <Text style={styles.label}>{innings?.status === "COMPLETED" ? "INNINGS COMPLETE" : "THE LIVE SCOREBOOK"}</Text>
-        {loading && !innings ? (
-          <ActivityIndicator
-            color={colors.ink}
-            accessibilityLabel="Loading scoreboard"
-            style={styles.loader}
-          />
+      <View style={styles.fixedHeader}>
+        <View style={styles.topBar}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to match centre" onPress={() => router.replace('/')} style={styles.topButton}><Text style={styles.backText}>← Matches</Text></Pressable>
+          {innings ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => router.push({ pathname: '/matches/[matchId]', params: { matchId: innings.match.id } })} style={styles.topButton}><Text style={styles.backText}>Scorecard ›</Text></Pressable> : null}
+        </View>
+        {innings ? (
+            <View style={styles.scoreCard}>
+              <View style={styles.scoreHeading}>
+                <View style={{ flex: 1 }}><Text style={styles.team}>{innings.battingTeamName}</Text><Text style={styles.opponent}>vs {innings.bowlingTeamName}</Text></View>
+                <View style={styles.inningsPill}>{innings.status === "IN_PROGRESS" ? <View style={styles.liveDot} /> : null}<Text style={styles.scoreCaption}>INNINGS {innings.inningsNumber}</Text></View>
+              </View>
+              <View style={styles.scoreHeading}>
+                <Text style={styles.score}>{innings.runs}<Text style={styles.wickets}>/{innings.wickets}</Text></Text>
+                <View style={{ alignItems: 'flex-end' }}><Text style={styles.overText}>{innings.completedOvers}.{innings.ballsInCurrentOver} <Text style={styles.overLimit}>/ {innings.effectiveOvers ?? innings.match.oversLimit} ov</Text></Text><Text style={styles.overLimit}>CRR {innings.completedOvers * 6 + innings.ballsInCurrentOver ? (innings.runs * 6 / (innings.completedOvers * 6 + innings.ballsInCurrentOver)).toFixed(2) : '—'}</Text></View>
+              </View>
+              <View accessibilityRole="progressbar" accessibilityValue={{ min:0,max:(innings.effectiveOvers ?? innings.match.oversLimit)*6,now:innings.completedOvers*6+innings.ballsInCurrentOver }} style={styles.oversTrack}><View style={[styles.oversFill,{width: `${Math.min(100,100*(innings.completedOvers*6+innings.ballsInCurrentOver)/((innings.effectiveOvers ?? innings.match.oversLimit)*6))}%`}]} /></View>
+              {innings.inningsNumber === 2 && innings.match.target !== null ? <View style={styles.chaseInline}>
+                <Text style={styles.chaseTarget}>Need {Math.max(0, innings.match.target - innings.runs)} off {Math.max(0, (innings.effectiveOvers ?? innings.match.oversLimit) * 6 - innings.completedOvers * 6 - innings.ballsInCurrentOver)} balls</Text>
+                <Text style={styles.overLimit}>Target {innings.match.target} · RRR {(innings.effectiveOvers ?? innings.match.oversLimit) * 6 > innings.completedOvers * 6 + innings.ballsInCurrentOver ? (Math.max(0, innings.match.target - innings.runs) * 6 / ((innings.effectiveOvers ?? innings.match.oversLimit) * 6 - innings.completedOvers * 6 - innings.ballsInCurrentOver)).toFixed(2) : '—'}</Text>
+              </View> : null}
+            </View>
         ) : null}
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        {loading && !innings ? <ScoreboardSkeleton /> : null}
         {error && !innings ? (
           <View style={styles.notice}>
             <Text accessibilityRole="alert" style={styles.error}>
@@ -345,43 +371,21 @@ export default function ScoreScreen() {
         ) : null}
         {innings ? (
           <>
-            <Text style={styles.team}>{innings.battingTeamName}</Text>
-            <View style={styles.scoreCard}>
-              <Text style={styles.score}>
-                {innings.runs}
-                <Text style={styles.wickets}> / {innings.wickets}</Text>
-              </Text>
-              <Text style={styles.scoreCaption}>RUNS / WICKETS</Text>
-              <View style={styles.scoreMeta}><Text style={styles.overText}>{innings.completedOvers}.{innings.ballsInCurrentOver} <Text style={styles.overLimit}>/ {innings.match.oversLimit} overs</Text></Text><Text style={styles.overLimit}>INNINGS 0{innings.inningsNumber}</Text></View>
+            <InningsPlayersCard striker={striker} nonStriker={nonStriker} bowler={bowler} previousBowler={shownBowler} bowlerChangeRequired={bowlerChangeRequired} />
+            <View style={styles.recentRow}>
+              <Text style={styles.recentLabel}>Recent balls</Text>
+              <Pressable accessibilityRole="button" disabled={busy} onPress={() => openTool('history')} style={styles.historyLink}><Text style={styles.backText}>History ›</Text></Pressable>
             </View>
-            <View style={styles.recentRow}><Text style={styles.recentLabel}>LAST BALLS</Text><View style={styles.balls}>{[...innings.ballEvents].sort((a, b) => a.sequence - b.sequence).slice(-6).map(event => <View key={event.id} style={[styles.ball, event.eventType === 'WICKET' && { backgroundColor: colors.coral }, event.runs >= 4 && { backgroundColor: colors.lime }]}><Text style={styles.ballText}>{event.eventType === 'WICKET' ? 'W' : event.eventType === 'WIDE' ? 'Wd' : event.eventType === 'NO_BALL' ? 'Nb' : event.runs}</Text></View>)}{!innings.ballEvents.length ? <Text style={styles.overLimit}>First ball awaits.</Text> : null}</View></View>
-            <InningsPlayersCard
-              striker={striker}
-              nonStriker={nonStriker}
-              bowler={bowler}
-              previousBowler={shownBowler}
-              bowlerChangeRequired={bowlerChangeRequired}
-            />
-            {innings.inningsNumber === 2 && innings.match.target !== null ? (
-              <View style={styles.chaseCard}>
-                <Text style={styles.chaseTarget}>
-                  Target: {innings.match.target}
-                </Text>
-                <Text style={styles.chaseRequired}>
-                  Required: {Math.max(0, innings.match.target - innings.runs)}{" "}
-                  runs · Balls remaining:{" "}
-                  {Math.max(
-                    0,
-                    innings.match.oversLimit * 6 -
-                      innings.completedOvers * 6 -
-                      innings.ballsInCurrentOver,
-                  )}
-                </Text>
-              </View>
-            ) : null}
+            <View style={styles.balls}>{[...innings.ballEvents].sort((a, b) => a.sequence - b.sequence).slice(-6).map(event => <Pressable key={event.id} accessibilityRole="button" accessibilityLabel={`Edit ball ${event.overNumber - 1}.${event.ballNumber}: ${deliveryLabel(event)}`} disabled={busy} onPress={() => openDelivery(event.sequence)} style={[styles.ball, eventOutcome(event).boundary > 0 && { backgroundColor: colors.lime }, event.eventType === 'WICKET' && { backgroundColor: colors.coral }]}><Text numberOfLines={2} style={styles.ballText}>{event.eventType === 'WICKET' ? event.runs ? `${event.runs}+W` : 'W' : deliveryLabel(event)}</Text></Pressable>)}{!innings.ballEvents.length ? <Text style={styles.emptyBalls}>No deliveries yet</Text> : null}</View>
+            <View style={styles.liveStats}>
+              <View style={styles.liveMetric}><Text style={styles.metricValue}>{Math.max(0,(innings.effectiveOvers ?? innings.match.oversLimit)*6-innings.completedOvers*6-innings.ballsInCurrentOver)}</Text><Text style={styles.metricLabel}>Balls left</Text></View>
+              <View style={styles.liveMetric}><Text style={styles.metricValue}>{deliveryTotals?.extras ?? 0}</Text><Text style={styles.metricLabel}>Extras</Text></View>
+              <View style={styles.liveMetric}><Text style={styles.metricValue}>{deliveryTotals?.boundaries ?? 0}</Text><Text style={styles.metricLabel}>4s + 6s</Text></View>
+            </View>
+            {innings.freeHit && innings.status === 'IN_PROGRESS' ? <View style={styles.freeHit}><Text style={styles.freeHitText}>FREE HIT • next legal delivery</Text></View> : null}
             {innings.status === "COMPLETED" &&
             innings.inningsNumber === 1 &&
-            innings.match.currentInnings === 1 ? (
+            innings.match.currentInnings === 1 && innings.match.status !== "COMPLETED" ? (
               <View style={styles.nextBowlerCard}>
                 <Text style={styles.sectionTitleDark}>
                   First innings complete
@@ -392,42 +396,9 @@ export default function ScoreScreen() {
                 <Text style={styles.nextBowlerHint}>
                   {innings.bowlingTeamName} will chase {innings.match.target}.
                 </Text>
-                <NameChoices names={bowlingNames.filter(name => name !== secondNonStriker)} onSelect={setSecondStriker} disabled={busy} />
-                <TextField
-                  accessibilityLabel="Second innings striker"
-                  value={secondStriker}
-                  onChangeText={setSecondStriker}
-                  placeholder="Opening striker"
-                  placeholderTextColor="#849080"
-                  maxLength={60}
-                  editable={!busy}
-                  autoCapitalize="words"
-                  style={styles.input}
-                />
-                <NameChoices names={bowlingNames.filter(name => name !== secondStriker)} onSelect={setSecondNonStriker} disabled={busy} />
-                <TextField
-                  accessibilityLabel="Second innings non-striker"
-                  value={secondNonStriker}
-                  onChangeText={setSecondNonStriker}
-                  placeholder="Non-striker"
-                  placeholderTextColor="#849080"
-                  maxLength={60}
-                  editable={!busy}
-                  autoCapitalize="words"
-                  style={styles.input}
-                />
-                <NameChoices names={battingNames} onSelect={setSecondBowler} disabled={busy} />
-                <TextField
-                  accessibilityLabel="Second innings bowler"
-                  value={secondBowler}
-                  onChangeText={setSecondBowler}
-                  placeholder="Opening bowler"
-                  placeholderTextColor="#849080"
-                  maxLength={60}
-                  editable={!busy}
-                  autoCapitalize="words"
-                  style={styles.input}
-                />
+                <PlayerPicker label="Chase striker" names={bowlingNames} value={secondStriker} onChange={setSecondStriker} allowCustom={!bowlingSquad?.length} unavailable={secondNonStriker ? [secondNonStriker] : []} disabled={busy} />
+                <PlayerPicker label="Chase non-striker" names={bowlingNames} value={secondNonStriker} onChange={setSecondNonStriker} allowCustom={!bowlingSquad?.length} unavailable={secondStriker ? [secondStriker] : []} disabled={busy} />
+                <PlayerPicker label="Opening bowler" names={battingNames} value={secondBowler} onChange={setSecondBowler} allowCustom={!battingSquad?.length} disabled={busy} />
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy}
@@ -459,22 +430,11 @@ export default function ScoreScreen() {
               </View>
             ) : innings.pendingBatsmanRole ? (
               <View style={styles.nextBowlerCard}>
-                <Text style={styles.sectionTitleDark}>Wicket! New batsman</Text>
+                <Text style={styles.sectionTitleDark}>Choose next batter</Text>
                 <Text style={styles.nextBowlerHint}>
                   Enter the next batsman to continue.
                 </Text>
-                <NameChoices names={battingNames.filter(name => !innings.players.some(player => player.playerType === "BATSMAN" && player.playerName.toLowerCase() === name.toLowerCase()))} onSelect={setNewBatsmanName} disabled={busy} />
-                <TextField
-                  accessibilityLabel="New batsman name"
-                  value={newBatsmanName}
-                  onChangeText={setNewBatsmanName}
-                  placeholder="e.g. Sameer"
-                  placeholderTextColor="#849080"
-                  maxLength={60}
-                  editable={!busy}
-                  autoCapitalize="words"
-                  style={styles.input}
-                />
+                <PlayerPicker label="Next batter" names={battingNames.filter(name => !innings.players.some(player => player.playerType === 'BATSMAN' && !player.retired && player.playerName.toLowerCase() === name.toLowerCase()))} value={newBatsmanName} onChange={setNewBatsmanName} allowCustom={!battingSquad?.length} disabled={busy} />
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy || !newBatsmanName.trim()}
@@ -492,6 +452,7 @@ export default function ScoreScreen() {
                     {savingBatsman ? "Saving…" : "Add Batsman"}
                   </Text>
                 </Pressable>
+                <Pressable accessibilityRole="button" disabled={busy || !newBatsmanName.trim()} style={styles.finishButton} onPress={() => void performDetail(() => timeOutBatter(inningsId, newBatsmanName.trim(), innings.match.revision)).then(ok => { if (ok) setNewBatsmanName(''); })}><Text style={styles.finishText}>Record incoming batter timed out</Text></Pressable>
               </View>
             ) : bowlerChangeRequired ? (
               <View style={styles.nextBowlerCard}>
@@ -499,18 +460,7 @@ export default function ScoreScreen() {
                 <Text style={styles.nextBowlerHint}>
                   Enter the bowler for the next over.
                 </Text>
-                <NameChoices names={bowlingNames} onSelect={setNextBowlerName} disabled={busy} />
-                <TextField
-                  accessibilityLabel="Next bowler name"
-                  value={nextBowlerName}
-                  onChangeText={setNextBowlerName}
-                  placeholder="e.g. Aman"
-                  placeholderTextColor="#849080"
-                  maxLength={60}
-                  editable={!busy}
-                  autoCapitalize="words"
-                  style={styles.input}
-                />
+                <PlayerPicker label="Next bowler" names={bowlingNames} value={nextBowlerName} onChange={setNextBowlerName} allowCustom={!bowlingSquad?.length} disabled={busy} unavailable={bowlingNames.filter(name => !!innings.match.bowlerOversLimit && !!innings.players.find(p => p.playerType === 'BOWLER' && p.playerName.toLowerCase() === name.toLowerCase() && p.ballsBowled >= innings.match.bowlerOversLimit! * 6))} />
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy || !nextBowlerName.trim()}
@@ -529,77 +479,110 @@ export default function ScoreScreen() {
                   </Text>
                 </Pressable>
               </View>
-            ) : (
-              <>
-                <InningsScoringControls
-                  busy={busy || loading}
-                  savingRuns={savingRuns}
-                  savingWicket={savingWicket}
-                  savingExtra={savingExtra}
-                  onRuns={(runs) => {
-                    void addRuns(runs);
-                  }}
-                  onWicket={() => {
-                    void recordWicket();
-                  }}
-                  onExtra={(eventType) => {
-                    void addExtra(eventType);
-                  }}
-                />
-              </>
-            )}
-            <Pressable accessibilityRole="button" disabled={busy || !innings.canUndo} onPress={() => void undo()} style={[styles.undoButton, (busy || !innings.canUndo) && styles.disabled]}>
-              <Text style={styles.undoText}>{undoing ? "Undoing…" : `Undo ${innings.undoLabel ?? "last action"}`}</Text>
-            </Pressable>
-            {innings.status === "IN_PROGRESS" ? (
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => {
-                  setConfirmEnd(true);
-                }}
-                style={({ pressed }) => [
-                  styles.finishButton,
-                  pressed && styles.pressed,
-                  endingInnings && styles.disabled,
-                ]}
-              >
-                <Text style={styles.finishText}>
-                  {endingInnings ? "Finishing…" : "Finish Innings"}
-                </Text>
-              </Pressable>
             ) : null}
-            {confirmEnd && innings.status === "IN_PROGRESS" ? <View style={styles.confirmCard}><Text style={styles.sectionTitleDark}>Finish this innings?</Text><Text style={styles.nextBowlerHint}>This closes the current innings at {innings.runs}/{innings.wickets}.</Text><PrimaryButton title="Yes, finish innings" loading={busy} onPress={() => { setConfirmEnd(false); void endInnings(); }} /><Pressable accessibilityRole="button" disabled={busy} onPress={() => setConfirmEnd(false)} style={styles.retry}><Text style={styles.backText}>Keep playing</Text></Pressable></View> : null}
-            {error ? (
-              <Text
-                accessibilityRole="alert"
-                accessibilityLiveRegion="polite"
-                style={styles.inlineError}
-              >
-                {error}
-              </Text>
-            ) : null}
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void loadInnings()} style={styles.retry}>
-              <Text style={styles.backText}>Refresh scoreboard</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => router.push({ pathname: "/matches/[matchId]", params: { matchId: innings.match.id } })} style={styles.retry}>
-              <Text style={styles.backText}>Full scorecard</Text>
-            </Pressable>
-
           </>
         ) : null}
       </ScrollView>
+      {innings ? <View style={styles.actionDock}>
+        {error && !tool && !editor && shotRuns === null ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.inlineError}>{error}</Text> : null}
+        {innings.status === 'IN_PROGRESS' && !innings.pendingBatsmanRole && !bowlerChangeRequired ? <InningsScoringControls busy={busy || loading || !!editor || !!tool || shotRuns !== null} savingRuns={savingRuns} onRuns={runs => void addRuns(runs)} onEvent={openEditor} /> : null}
+        <View style={styles.actionRow}>
+          <Pressable accessibilityRole="button" disabled={busy || !innings.canUndo || !!tool || !!editor || shotRuns !== null} onPress={() => void undo()} style={[styles.dockAction, (!innings.canUndo || busy) && styles.disabled]}><Text style={styles.dockText}>{undoing ? 'Undoing…' : '↶ Undo'}</Text></Pressable>
+          {innings.status === 'IN_PROGRESS' && striker && nonStriker ? <Pressable accessibilityRole="button" disabled={busy || !!tool || !!editor || shotRuns !== null} onPress={() => void performDetail(() => swapStrike(inningsId, innings.match.revision))} style={styles.dockAction}><Text style={styles.dockText}>⇄ Swap strike</Text></Pressable> : null}
+          <Pressable accessibilityRole="button" disabled={busy || !!tool || !!editor || shotRuns !== null} onPress={() => openTool('menu')} style={styles.dockAction}><Text style={styles.dockText}>••• More</Text></Pressable>
+        </View>
+      </View> : null}
+      {innings && shotRuns !== null ? <ScoringSheet title={shotRuns + (shotRuns === 1 ? ' run' : ' runs') + ' - shot direction'} busy={busy} onClose={() => { setShotRuns(null); setError(''); }} footer={<>
+        {error ? <Text accessibilityRole="alert" style={styles.inlineError}>{error}</Text> : null}
+        <PrimaryButton title={shotZone ? 'Record shot' : 'Skip direction & score'} loading={busy} onPress={() => void saveShot(shotZone)} />
+      </>}>
+        <Text style={styles.nextBowlerHint}>Select the scoring area relative to the batter, or skip.</Text>
+        <ShotDirectionPicker value={shotZone} onSelect={setShotZone} disabled={busy} />
+      </ScoringSheet> : null}
+      {innings && editor && striker && nonStriker ? <DeliveryEditor key={editor} initial={editor} disabled={busy} striker={striker.playerName} partner={nonStriker.playerName} bowlers={bowlingNames} trackShots={!!innings.match.wagonWheelEnabled} freeHit={innings.freeHit} serverError={error} onCancel={closeEditor} onSave={saveDelivery} /> : null}
+      {innings && tool && !editingPrevious ? <ScoringSheet title={tool === 'history' ? 'Delivery history' : tool === 'replace' ? 'Replace bowler' : tool === 'target' ? 'Revise playing conditions' : tool === 'end' ? 'Finish innings' : tool === 'abandon' ? 'Abandon match' : 'Match actions'} busy={busy} onClose={() => openTool(null)}>
+        {tool === 'menu' ? <>
+          <MenuItem title="Edit scorecard" detail="Correct a previous delivery" onPress={() => openTool('history')} />
+          <MenuItem title="Share live score & link players" detail="Public link and player identities" onPress={() => { openTool(null); router.push({ pathname: '/publish-match', params: { matchId: innings.match.id } }); }} />
+          <MenuItem title="Full scorecard" detail="Batting, bowling and fielding" onPress={() => { openTool(null); router.push({ pathname: '/matches/[matchId]', params: { matchId: innings.match.id } }); }} />
+          {innings.status === 'IN_PROGRESS' ? <>
+            <MenuItem title="Replace bowler" detail="Change a bowler during an over" onPress={() => openTool('replace')} />
+            <MenuItem title="Revise overs or target" detail="Enter official revised conditions" onPress={() => { setRevisedOvers(String(innings.effectiveOvers ?? innings.match.oversLimit)); setRevisedTarget(innings.match.target?.toString() ?? ''); openTool('target'); }} />
+            <MenuItem title="Finish innings" onPress={() => openTool('end')} danger />
+            <MenuItem title="Abandon match" detail="Record no result" onPress={() => openTool('abandon')} danger />
+          </> : null}
+          <MenuItem title="Refresh scoreboard" onPress={() => { openTool(null); void loadInnings(); }} />
+        </> : null}
+        {tool === 'replace' ? <>
+          <PlayerPicker label="Replacement bowler" names={bowlingNames} value={replacement} onChange={setReplacement} allowCustom={!bowlingSquad?.length} disabled={busy} />
+          <PrimaryButton title="Confirm bowler" disabled={!replacement.trim()} loading={busy} onPress={() => void performDetail(() => replaceBowler(inningsId, replacement, innings.match.revision)).then(ok => { if (ok) { setReplacement(''); openTool(null); } })} />
+        </> : null}
+        {tool === 'target' ? <>
+          <Text style={styles.fieldLabel}>Revised overs</Text><TextField accessibilityLabel="Revised overs" value={revisedOvers} onChangeText={setRevisedOvers} keyboardType="number-pad" editable={!busy} />
+          {innings.inningsNumber === 2 ? <><Text style={styles.fieldLabel}>Official revised target</Text><TextField accessibilityLabel="Official target" value={revisedTarget} onChangeText={setRevisedTarget} keyboardType="number-pad" editable={!busy} /></> : null}
+          <PrimaryButton title="Apply revised conditions" loading={busy} onPress={() => void performDetail(() => reviseTarget(inningsId, Number(revisedOvers), innings.inningsNumber === 2 ? Number(revisedTarget) : undefined, innings.match.revision)).then(ok => { if (ok) openTool(null); })} />
+        </> : null}
+        {tool === 'end' ? <><Text style={styles.nextBowlerHint}>Close this innings at {innings.runs}/{innings.wickets} ({innings.completedOvers}.{innings.ballsInCurrentOver} overs)?</Text><PrimaryButton title="Confirm finish" loading={busy} onPress={() => { openTool(null); void endInnings(); }} /></> : null}
+        {tool === 'abandon' ? <><Text style={styles.nextBowlerHint}>Record this match as abandoned with no result?</Text><PrimaryButton title="Confirm abandonment" loading={busy} onPress={() => void performDetail(() => abandonMatch(inningsId, innings.match.revision)).then(ok => { if (ok) openTool(null); })} /></> : null}
+        {tool === 'history' ? <>
+          <Text style={styles.nextBowlerHint}>Tap a delivery to correct it. Later valid actions are replayed automatically.</Text>
+          {selectedDelivery ? <>
+            {selectedDelivery.delivery?.dismissal?.type !== 'TIMED_OUT' ? <PrimaryButton title="Edit selected delivery" loading={busy} onPress={() => { setError(''); setEditingPrevious(true); }} /> : null}
+            <Pressable accessibilityRole="button" style={styles.linkButton} disabled={busy} onPress={() => { if (!rewindConfirm) { setRewindConfirm(true); return; } void performDetail(() => rewindDelivery(inningsId, Number(rewindSequence), innings.match.revision)).then(ok => { if (ok) { setRewindSequence(''); setRewindConfirm(false); openTool(null); } }); }}><Text style={styles.finishText}>{rewindConfirm ? 'Confirm rewind — re-enter later deliveries' : 'Rewind to before selected delivery'}</Text></Pressable>
+          </> : null}
+          {[...innings.ballEvents].sort((a, b) => b.sequence - a.sequence).map(event => <Pressable key={event.id} disabled={busy} accessibilityRole="button" style={[styles.historyItem, rewindSequence === String(event.sequence) && styles.historySelected]} onPress={() => openDelivery(event.sequence)}>
+            <Text style={styles.historyPosition}>{event.overNumber - 1}.{event.ballNumber}</Text>
+            <View style={{ flex: 1 }}><Text style={styles.menuTitle}>{deliveryLabel(event)}</Text><Text style={styles.menuDetail}>{event.batsmanName} · {event.bowlerName || 'No delivery'}</Text></View><Text style={styles.backText}>›</Text>
+          </Pressable>)}
+        </> : null}
+        {error ? <Text accessibilityRole="alert" style={styles.inlineError}>{error}</Text> : null}
+      </ScoringSheet> : null}
+      {innings && selectedDelivery && editingPrevious ? <DeliveryEditor key={selectedDelivery.id} initial="OTHER" initialData={selectedDelivery.delivery ?? deliveryFor({ kind: selectedDelivery.eventType === 'WICKET' ? 'WICKET' : selectedDelivery.eventType === 'NO_BALL' ? 'NO_BALL' : selectedDelivery.eventType === 'WIDE' ? 'WIDE' : 'SCORE', runs: selectedDelivery.runs })} saveLabel="Save correction" disabled={busy} striker={selectedDelivery.batsmanName} partner={selectedDelivery.nonStrikerName ?? 'Unknown non-striker'} bowlers={bowlingNames} trackShots={!!innings.match.wagonWheelEnabled} serverError={error} onCancel={() => { setEditingPrevious(false); setError(''); }} onSave={delivery => performDetail(() => editDelivery(inningsId, selectedDelivery.sequence, delivery, innings.match.revision)).then(ok => { if (ok) { setRewindSequence(''); openTool(null); } return ok; })} /> : null}
+
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
+function MenuItem({ title, detail, onPress, danger }: { title: string; detail?: string; onPress: () => void; danger?: boolean }) {
+  return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}><View style={{ flex: 1 }}><Text style={[styles.menuTitle, danger && { color: colors.error }]}>{title}</Text>{detail ? <Text style={styles.menuDetail}>{detail}</Text> : null}</View><Text style={styles.backText}>›</Text></Pressable>;
+}
+
 const styles = StyleSheet.create({
- screen: ui.screen, content: { ...ui.content, paddingTop: 8 }, back: { ...ui.back, marginBottom: 6 }, backText: ui.backText,
- label: { ...ui.eyebrow, marginBottom: 8 }, loader: { padding: 32 }, team: { color: colors.ink, fontSize: 26, fontWeight: '900', letterSpacing: -0.7, marginBottom: 12 },
- scoreCard: { ...ui.card, ...hardShadow, backgroundColor: colors.lime, padding: 16, marginBottom: 18 }, score: { color: colors.ink, fontSize: 58, fontWeight: '900', letterSpacing: -2, fontVariant: ['tabular-nums'] }, wickets: { fontSize: 34, fontWeight: '600', letterSpacing: -1 }, scoreCaption: { color: colors.ink, fontSize: 9, fontWeight: '700', letterSpacing: 1.5 }, scoreMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderColor: '#99AF42', marginTop: 14, paddingTop: 10 }, overText: { color: colors.ink, fontSize: 19, fontWeight: '800' }, overLimit: { color: colors.muted, fontSize: 11, fontWeight: '600' },
- recentRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }, recentLabel: { color: colors.muted, fontSize: 9, fontWeight: '800', letterSpacing: 1 }, balls: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, flex: 1 }, ball: { borderWidth: 1, borderColor: colors.ink, borderRadius: 3, minWidth: 28, minHeight: 28, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white }, ballText: { color: colors.ink, fontSize: 11, fontWeight: '800' },
- chaseCard: { ...ui.card, backgroundColor: colors.lavender, padding: 14 }, chaseTarget: { color: colors.ink, fontSize: 18, fontWeight: '800' }, chaseRequired: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 4 }, notice: ui.card, nextBowlerCard: ui.card, sectionTitleDark: { color: colors.ink, fontSize: 20, fontWeight: '800', marginBottom: 12 }, nextBowlerHint: { color: colors.muted, fontSize: 14, lineHeight: 22, marginBottom: 14 }, input: ui.input,
- changeButton: { ...hardShadow, minHeight: 54, backgroundColor: colors.lime, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 4, justifyContent: 'center', alignItems: 'center', padding: 14 }, changeButtonText: { color: colors.ink, fontSize: 15, fontWeight: '800' }, targetText: { color: colors.ink, fontSize: 26, fontWeight: '800', marginBottom: 8 }, finishButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 12 }, finishText: { color: colors.error, fontSize: 13, fontWeight: '700' }, undoButton: { minHeight: 48, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 4, backgroundColor: colors.white, justifyContent: 'center', alignItems: 'center', marginTop: 16, padding: 10 }, undoText: { color: colors.ink, fontSize: 14, fontWeight: '700' }, confirmCard: { ...ui.card, backgroundColor: colors.coral, marginTop: 12 },
- pressed: { opacity: 0.65 }, disabled: { opacity: 0.4 }, inlineError: { ...ui.error, marginTop: 12 }, hint: ui.subtitle, error: ui.error, retry: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' }, retryText: ui.backText,
+  screen: ui.screen, fixedHeader:{width:'100%',maxWidth:560,alignSelf:'center',paddingHorizontal:14,paddingTop:4}, content: { ...ui.content, paddingHorizontal: 14, paddingTop: 0, paddingBottom: 20 }, backText: ui.backText,
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  topButton: { minHeight: 44, justifyContent: 'center' },
+  loader: { padding: 30 }, team: { color: colors.white, fontSize: 19, lineHeight: 24, fontWeight: '800' }, opponent: { color: colors.forestMuted, fontSize: 12, marginTop: 2 },
+  scoreCard: { backgroundColor: colors.forest, borderRadius: 20, padding: 14, marginBottom: 10 },
+  scoreHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  score: { color: colors.lime, fontSize: 52, lineHeight: 61, fontWeight: '900', letterSpacing: -2, fontVariant: ['tabular-nums'] },
+  wickets: { fontSize: 34, color: colors.white, fontWeight: '700' }, scoreCaption: { color: colors.forestMuted, fontSize: 10, fontWeight: '800' },
+  inningsPill: { flexDirection:'row',alignItems:'center',gap:6,paddingHorizontal:10,paddingVertical:6,borderRadius:20,backgroundColor:colors.moss }, liveDot: { width:7,height:7,borderRadius:4,backgroundColor:colors.lime },
+  overText: { color: colors.white, fontSize: 19, fontWeight: '800' }, overLimit: { color: colors.forestMuted, fontSize: 12, fontWeight: '600' }, emptyBalls: { color:colors.muted,fontSize:12 },
+  oversTrack: { height:4,borderRadius:4,backgroundColor:colors.moss,overflow:'hidden',marginBottom:5 }, oversFill: { height:4,backgroundColor:colors.lime,borderRadius:4 },
+  chaseInline: { paddingTop: 8, gap: 3 },
+  chaseTarget: { color: colors.white, fontSize: 16, fontWeight: '800' }, recentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  recentLabel: { color: colors.ink, fontSize: 14, fontWeight: '700' }, historyLink: { minHeight: 44, justifyContent: 'center' },
+  balls: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 10 },
+  ball: { borderWidth: 1, borderColor: colors.line, borderRadius: 22, minWidth: 44, minHeight: 44, maxWidth: 75, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
+  ballText: { color: colors.ink, fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  liveStats: {flexDirection:'row',gap:8,marginBottom:8},
+  liveMetric: {flex:1,backgroundColor:colors.white,borderWidth:1,borderColor:colors.line,borderRadius:12,paddingHorizontal:10,paddingVertical:8},
+  metricValue: {fontSize:18,lineHeight:23,color:colors.ink,fontWeight:'800',fontVariant:['tabular-nums']},metricLabel:{fontSize:11,color:colors.muted,fontWeight:'600'},
+  freeHit: { backgroundColor: colors.lavender, borderRadius: 8, padding: 10, marginBottom: 10 }, freeHitText: { color: colors.ink, fontWeight: '700', fontSize: 13 },
+  notice: ui.card, nextBowlerCard: { ...ui.card, padding: 14, marginTop: 8 }, sectionTitleDark: { fontSize: 19, color: colors.ink, fontWeight: '800', marginBottom: 8 },
+  nextBowlerHint: { color: colors.muted, fontSize: 14, lineHeight: 20, marginBottom: 12 }, input: ui.input, fieldLabel: ui.fieldLabel,
+  changeButton: { ...hardShadow, minHeight: 50, backgroundColor: colors.lime, borderWidth: 1, borderColor: colors.lime, borderRadius: 12, justifyContent: 'center', alignItems: 'center', padding: 10 },
+  changeButtonText: { color: colors.ink, fontSize: 15, fontWeight: '800' }, targetText: { color: colors.ink, fontSize: 24, fontWeight: '800', marginBottom: 8 },
+  finishButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6 }, finishText: { color: colors.error, fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  actionDock: { width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: colors.white, borderTopWidth: 1, borderColor: colors.line, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 14, paddingTop: 11, paddingBottom: 6 },
+  actionRow: { flexDirection: 'row', gap: 6, alignItems: 'center' }, dockAction: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.subtle, borderRadius: 11 },
+  dockText: { fontSize: 13, color: colors.ink, fontWeight: '700', textAlign: 'center' },
+  menuItem: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 15, borderBottomWidth: 1, borderColor: colors.line },
+  menuTitle: { fontSize: 16, color: colors.ink, fontWeight: '700' }, menuDetail: { fontSize: 12, color: colors.muted, marginTop: 3 },
+  historyItem: { flexDirection: 'row', padding: 10, gap: 12, alignItems: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 8, marginBottom: 6, backgroundColor: colors.white },
+  historySelected: { borderColor: colors.green, backgroundColor: colors.lime },
+  historyPosition: { fontSize: 15, fontWeight: '800', width: 40, color: colors.ink },
+  linkButton: { padding: 12, minHeight: 44 }, pressed: { opacity: 0.65 }, disabled: { opacity: 0.45 },
+  inlineError: { ...ui.error, marginTop: 10 }, error: ui.error, retry: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }, retryText: ui.backText,
 });
