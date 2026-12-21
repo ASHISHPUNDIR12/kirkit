@@ -1,0 +1,48 @@
+appId: com.ashishpundir.kirkit
+name: Match actions menu, delivery history edit, and tools
+---
+- launchApp
+- assertVisible: "E2E Tigers"
+- tapOn: "Open E2E Tigers versus E2E Lions"
+- tapOn: "Continue scoring"
+- assertVisible: "INNINGS 1"
+
+# 1. Open More menu and test Replace bowler
+- tapOn: "••• More"
+- assertVisible: "Match actions"
+- tapOn: "Replace bowler"
+- assertVisible: "Replace bowler"
+- tapOn: "Close"
+
+# 2. Open Revise overs or target
+- tapOn: "••• More"
+- tapOn: "Revise overs or target"
+- assertVisible: "Revise playing conditions"
+- tapOn: "Close"
+
+# 3. Open Delivery history & inspect a delivery
+- tapOn: "••• More"
+- tapOn: "Edit scorecard"
+- assertVisible: "Delivery history"
+- tapOn: "Close"
+
+# 4. Open Finish innings confirmation and cancel safely
+- tapOn: "••• More"
+- tapOn: "Finish innings"
+- assertVisible: "Confirm finish"
+- tapOn: "Close"
+
+# 5. Open Abandon match confirmation and cancel safely
+- tapOn: "••• More"
+- tapOn: "Abandon match"
+- assertVisible: "Confirm abandonment"
+- tapOn: "Close"
+
+# 6. Refresh scoreboard
+- tapOn: "••• More"
+- tapOn: "Refresh scoreboard"
+- assertVisible: "INNINGS 1"
+
+# 7. Navigate back cleanly
+- tapOn: "← Matches"
+- assertVisible: "Game on."

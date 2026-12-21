@@ -1,0 +1,50 @@
+appId: com.ashishpundir.kirkit
+name: Teams, Match centre filters, Scorecard tabs, Share & PDF
+---
+- launchApp
+- assertVisible: "Game on."
+
+# 1. Teams screen: create team & add player
+- tapOn: "Teams"
+- assertVisible: "Your teams"
+- scrollUntilVisible:
+    element: "New team name"
+    direction: DOWN
+- tapOn: "New team name"
+- inputText: "E2E Strikers"
+- hideKeyboard
+- tapOn: "Create team"
+- assertVisible: "E2E Strikers"
+- tapOn: "E2E Strikers"
+- tapOn: "New player for E2E Strikers"
+- inputText: "Arjun"
+- hideKeyboard
+- tapOn: "Add to squad"
+- assertVisible: "Arjun"
+- tapOn: "Refresh teams and statistics"
+- tapOn: "← Match centre"
+
+# 2. Match centre filters
+- assertVisible: "Match centre"
+- tapOn:
+    text: "Active.*"
+- tapOn: "Finished"
+- tapOn: "All matches"
+- tapOn: "Refresh matches"
+
+# 3. Open scorecard & switch all 4 tabs
+- tapOn: "Open E2E Tigers versus E2E Lions"
+- assertVisible: "Match scorecard"
+- tapOn: "Summary"
+- tapOn: "Analysis"
+- tapOn: "Commentary"
+- tapOn: "Scorecard"
+
+# 4. Open Share & sync screen
+- tapOn: "Share live score & link players"
+- assertVisible: "Share & sync"
+- assertVisible: "Player identities"
+- tapOn: "← Match"
+
+# 5. Trigger PDF export
+- tapOn: "Download scorecard PDF"

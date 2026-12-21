@@ -1,0 +1,97 @@
+appId: com.ashishpundir.kirkit
+name: Create match, score deliveries, test edge cases & persistence
+---
+# Requires an already signed-in session (sign in once manually with Google).
+- launchApp
+- assertVisible: "Game on."
+
+# 1. Create a 2-over match
+- tapOn: "Start a match"
+- assertVisible: "Choose teams"
+- tapOn: "Team 1 name"
+- inputText: "E2E Tigers"
+- tapOn: "Team 2 name"
+- inputText: "E2E Lions"
+- hideKeyboard
+- tapOn: "Continue"
+
+# 2. Match rules (use custom 2 overs)
+- assertVisible: "Match rules"
+- tapOn: "Number of overs"
+- eraseText: 5
+- inputText: "2"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
+
+# 3. Skip optional squads -> toss
+- assertVisible: "Playing squads"
+- tapOn: "Continue to toss"
+
+# 4. Toss & opening players
+- assertVisible: "Toss"
+- tapOn: "E2E Tigers won toss"
+- tapOn: "Bat"
+- tapOn: "Choose opening players"
+- assertVisible: "Opening players"
+- tapOn: "Striker"
+- inputText: "Aman"
+- tapOn: "Non-striker"
+- inputText: "Rohan"
+- tapOn: "Opening bowler"
+- inputText: "Vikram"
+- hideKeyboard
+- tapOn: "Start scoring"
+
+# 5. Scoring keypad buttons
+- assertVisible: "INNINGS 1"
+- tapOn: "Dot ball"
+- tapOn: "1 runs"
+- tapOn: "2 runs"
+- tapOn: "Boundary four"
+- tapOn: "Boundary six"
+
+# 6. Wide & No-ball (triggers Free Hit banner)
+- tapOn: "Wide"
+- assertVisible: "Wide ball"
+- tapOn: "Record 1 run"
+- tapOn: "No ball"
+- assertVisible: "No ball"
+- tapOn: "Record 1 run"
+- assertVisible: "FREE HIT • next legal delivery"
+
+# 7. Undo last ball & re-verify free hit removed
+- tapOn: "↶ Undo"
+- assertNotVisible: "FREE HIT • next legal delivery"
+
+# 8. Swap strike button
+- tapOn: "⇄ Swap strike"
+
+# 9. Complete over 1 (1 legal ball left) -> wicket & new batter
+- tapOn: "Wicket"
+- assertVisible: "Wicket / retirement"
+- tapOn: "Bowled"
+- tapOn: "Record dismissal"
+- assertVisible: "Choose next batter"
+- tapOn: "Next batter"
+- inputText: "Kabir"
+- hideKeyboard
+- tapOn: "Add Batsman"
+
+# 10. Over complete -> pick next bowler
+- assertVisible: "Over complete"
+- tapOn: "Next bowler"
+- inputText: "Dev"
+- hideKeyboard
+- tapOn: "Start Next Over"
+
+# 11. Kill & relaunch offline persistence check
+- assertVisible: "14/1"
+- stopApp
+- launchApp
+- assertVisible: "E2E Tigers"
+- tapOn: "Open E2E Tigers versus E2E Lions"
+- assertVisible: "14/1"
+- assertVisible: "LIVE"
